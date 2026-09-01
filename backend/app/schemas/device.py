@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class DeviceInput(BaseModel):
@@ -24,11 +24,8 @@ class DeviceBase(BaseModel):
 
 class DeviceOut(DeviceBase):
     required_configuration: dict
-
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class DeviceListOut(DeviceBase):
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
