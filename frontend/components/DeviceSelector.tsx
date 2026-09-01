@@ -1,24 +1,23 @@
 import { ArrowRight, ChevronDown } from 'lucide-react';
 
 export type DeviceOption = {
-  name: string;
+  device_id: string;
+  hostname: string;
   vendor: string;
-  code: string;
+  model: string;
+  device_type: string;
+  required_configuration?: any;
 };
 
-export const DEVICE_OPTIONS: DeviceOption[] = [
-  { name: 'Cisco IOS Router', vendor: 'Cisco', code: 'CSR' },
-  { name: 'FortiGate Firewall', vendor: 'Fortinet', code: 'FGT' },
-  { name: 'Juniper Junos Router', vendor: 'Juniper', code: 'JNR' },
-];
-
 type DeviceSelectorProps = {
+  devices: DeviceOption[];
   selected: DeviceOption | null;
   onSelect: (device: DeviceOption | null) => void;
   onChoose: () => void;
+  isLoading?: boolean;
 };
 
-export function DeviceSelector({ selected, onSelect, onChoose }: DeviceSelectorProps) {
+export function DeviceSelector({ devices, selected, onSelect, onChoose, isLoading }: DeviceSelectorProps) {
   return (
     <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
       <label className="block">
@@ -27,18 +26,19 @@ export function DeviceSelector({ selected, onSelect, onChoose }: DeviceSelectorP
         </span>
         <span className="relative block">
           <select
-            value={selected?.name ?? ''}
+            value={selected?.device_id ?? ''}
             onChange={(event) => {
-              const next = DEVICE_OPTIONS.find((device) => device.name === event.target.value) ?? null;
+              const next = devices.find((device) => device.device_id === event.target.value) ?? null;
               onSelect(next);
             }}
-            className="h-12 w-full appearance-none rounded-[10px] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-4 pr-11 text-[13px] font-semibold text-[hsl(var(--primary))] outline-none transition-colors focus:border-[hsl(var(--primary))]"
+            disabled={isLoading}
+            className="h-12 w-full appearance-none rounded-[10px] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-4 pr-11 text-[13px] font-semibold text-[hsl(var(--primary))] outline-none transition-colors focus:border-[hsl(var(--primary))] disabled:opacity-50"
             data-testid="select-standard-device"
           >
-            <option value="">Choose a device type</option>
-            {DEVICE_OPTIONS.map((device) => (
-              <option value={device.name} key={device.name}>
-                {device.name}
+            <option value="">{isLoading ? 'Loading devices...' : 'Choose a device type'}</option>
+            {devices.map((device) => (
+              <option value={device.device_id} key={device.device_id}>
+                {device.vendor} {device.model} ({device.hostname})
               </option>
             ))}
           </select>
@@ -51,12 +51,12 @@ export function DeviceSelector({ selected, onSelect, onChoose }: DeviceSelectorP
       </label>
       <button
         type="button"
-        disabled={!selected}
+        disabled={!selected || isLoading}
         onClick={onChoose}
         className="group inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary))] px-5 text-[12px] font-bold text-[hsl(var(--primary-foreground))] transition-all hover:-translate-y-0.5 hover:bg-[hsl(184_44%_20%)] disabled:cursor-not-allowed disabled:bg-[hsl(var(--muted))] disabled:text-[hsl(var(--muted-foreground))] disabled:shadow-none"
         data-testid="button-choose-device"
       >
-        Choose Device
+        {isLoading ? 'Loading...' : 'Choose Device'}
         <ArrowRight size={14} className="transition-transform group-hover:translate-x-1" />
       </button>
     </div>

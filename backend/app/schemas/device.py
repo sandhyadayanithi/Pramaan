@@ -12,3 +12,23 @@ class DeviceCreated(BaseModel):
     success: bool
     message: str
     device_id: str
+
+
+class DeviceBase(BaseModel):
+    device_id: str
+    hostname: str
+    vendor: str
+    model: str
+    device_type: str
+
+
+class DeviceOut(DeviceBase):
+    required_configuration: dict
+
+    class Config:
+        from_attributes = True
+
+
+class DeviceListOut(DeviceBase):
+    class Config:
+        from_attributes = True

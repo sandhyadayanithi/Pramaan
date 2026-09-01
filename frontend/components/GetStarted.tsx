@@ -1,14 +1,35 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { Check, ExternalLink, Shield, Sparkles } from 'lucide-react';
 import { DeviceModal } from '@/components/DeviceModal';
 import { DeviceSelector, type DeviceOption } from '@/components/DeviceSelector';
 
 export function GetStarted() {
+  const router = useRouter();
+  const [devices, setDevices] = useState<DeviceOption[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isFetchingDevice, setIsFetchingDevice] = useState(false);
   const [selected, setSelected] = useState<DeviceOption | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'standard' | 'external'>('external');
   const [successId, setSuccessId] = useState<string | null>(null);
   const [standardNotice, setStandardNotice] = useState(false);
+
+  useEffect(() => {
+    async function fetchDevices() {
+      try {
+        const res = await fetch('http://127.0.0.1:8000/api/devices');
+        if (!res.ok) throw new Error('Failed to fetch devices');
+        const data = await res.json();
+        setDevices(data);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setIsLoading(false);
+      }
+    }
+    fetchDevices();
+  }, []);
 
   const handleSuccess = (deviceId: string) => {
     setSuccessId(deviceId);
@@ -33,12 +54,29 @@ export function GetStarted() {
             <span className="font-mono text-[10px] text-[hsl(var(--muted-foreground))]">01 / 02</span>
           </div>
           <DeviceSelector
+            devices={devices}
+            isLoading={isLoading || isFetchingDevice}
             selected={selected}
             onSelect={(device) => { setSelected(device); setStandardNotice(false); }}
-            onChoose={() => setStandardNotice(true)}
+            onChoose={async () => {
+              if (!selected) return;
+              setIsFetchingDevice(true);
+              try {
+                const res = await fetch(`http://127.0.0.1:8000/api/devices/${selected.device_id}`);
+                if (!res.ok) throw new Error('Failed to fetch device details');
+                const fullDevice = await res.json();
+                sessionStorage.setItem('selectedDevice', JSON.stringify(fullDevice));
+                router.push('/chat');
+              } catch (err) {
+                console.error(err);
+                setStandardNotice(true);
+              } finally {
+                setIsFetchingDevice(false);
+              }
+            }}
           />
           <div className="mt-5 flex items-center gap-2 text-[11px] text-[hsl(var(--muted-foreground))]">
-            {standardNotice && selected ? <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {selected.name} is ready to configure</> : selected ? <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {selected.name} selected</> : 'Select one option to continue'}
+            {standardNotice && selected ? <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {selected.vendor} {selected.model} failed to load</> : selected ? <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {selected.vendor} {selected.model} selected</> : 'Select one option to continue'}
           </div>
         </div>
         <div className="rounded-[20px] border border-dashed border-[hsl(var(--primary)/.24)] bg-[hsl(var(--accent)/.08)] p-5 sm:p-7 lg:col-start-2">
