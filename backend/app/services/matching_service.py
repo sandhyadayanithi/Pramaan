@@ -2,6 +2,8 @@ from sqlalchemy.orm import Session
 from app.models import SecurityControl
 from app.schemas.audit import ExtractedSetting
 
+MATCHING_THRESHOLD = 0.5
+
 def find_best_canonical_match(extracted_setting: ExtractedSetting, db: Session) -> dict:
     """
     Dummy semantic matching service.
@@ -35,10 +37,7 @@ def find_best_canonical_match(extracted_setting: ExtractedSetting, db: Session) 
             highest_score = score
             best_match = control
 
-    # Threshold for a "good" match
-    confidence_threshold = 0.4
-
-    if best_match and highest_score >= confidence_threshold:
+    if best_match and highest_score >= MATCHING_THRESHOLD:
         return {
             "match_found": True,
             "control": best_match,
@@ -50,3 +49,4 @@ def find_best_canonical_match(extracted_setting: ExtractedSetting, db: Session) 
             "control": None,
             "confidence": highest_score
         }
+

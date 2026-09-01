@@ -5,7 +5,7 @@ from app.database import get_db
 from app.models import Device
 from app.schemas.audit import NormalizeRequest, NormalizeResponse, NormalizedControl
 from app.schemas.compliance import ComplianceRequest, ComplianceResult
-from app.services import claude_service, matching_service, compliance_service
+from app.services import claude_service, matching_service, compliance_service, extraction_service
 
 router = APIRouter(tags=["audit"])
 
@@ -15,7 +15,7 @@ def normalize_configuration(device_id: str, request: NormalizeRequest, db: Sessi
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
         
-    extracted_settings = claude_service.extract_security_settings(request.actual_configuration)
+    extracted_settings = extraction_service.parse_configuration(request.actual_configuration)
     normalized_controls = []
     
     for setting in extracted_settings:
@@ -23,6 +23,7 @@ def normalize_configuration(device_id: str, request: NormalizeRequest, db: Sessi
         
         if match_result["match_found"]:
             control = match_result["control"]
+            print(f"[Normalization] Successfully matched '{setting.source_field}' to existing control '{control.canonical_name}' (Confidence: {match_result['confidence']}). Skipping Claude API.")
             normalized_controls.append(
                 NormalizedControl(
                     control_id=control.control_id,
@@ -35,6 +36,7 @@ def normalize_configuration(device_id: str, request: NormalizeRequest, db: Sessi
                 )
             )
         else:
+            print(f"[Normalization] No adequate match for '{setting.source_field}' (Max confidence: {match_result['confidence']}). Calling Claude API to propose new control.")
             proposal = claude_service.propose_new_control(setting)
             normalized_controls.append(
                 NormalizedControl(
