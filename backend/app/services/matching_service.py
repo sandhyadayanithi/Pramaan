@@ -36,11 +36,14 @@ DEFAULT_CANONICAL_CONTROLS = [
     ),
 ]
 
+MATCHING_THRESHOLD = 0.5
 
 def find_best_canonical_match(extracted_setting: ExtractedSetting, db: Session) -> dict:
-    """Semantic matching service.
-
-    Queries canonical SecurityControl table in PostgreSQL or falls back to standard dictionary controls.
+    """
+    Dummy semantic matching service.
+    In a real implementation with pgvector, this would do a cosine similarity search
+    between the embedding of `extracted_setting.security_meaning` and the embeddings
+    of `SecurityControl`.
     """
     controls = []
     try:
@@ -76,7 +79,7 @@ def find_best_canonical_match(extracted_setting: ExtractedSetting, db: Session) 
 
     confidence_threshold = 0.4
 
-    if best_match and highest_score >= confidence_threshold:
+    if best_match and highest_score >= MATCHING_THRESHOLD:
         return {
             "match_found": True,
             "control": best_match,
@@ -88,3 +91,4 @@ def find_best_canonical_match(extracted_setting: ExtractedSetting, db: Session) 
             "control": None,
             "confidence": highest_score,
         }
+

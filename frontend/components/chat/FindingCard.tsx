@@ -66,10 +66,15 @@ export function FindingCard({
   return (
     <div
       id={`card-${finding.id}`}
-      className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-6 shadow-xl"
+      className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-6 shadow-xl relative"
     >
+      {/* Finding Progress Tag */}
+      <div className="absolute -top-3 left-6 rounded-md bg-zinc-800 px-2 py-0.5 text-[10px] font-mono font-bold text-zinc-300 border border-zinc-700">
+        Finding {index + 1} of {totalFindings}
+      </div>
+
       {/* Device & Severity */}
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex items-center justify-between mb-4 mt-2">
         <div className="flex items-center gap-2">
           <span className="font-mono text-sm font-bold text-zinc-100">
             {finding.resourceName}
