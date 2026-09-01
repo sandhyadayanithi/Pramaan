@@ -65,6 +65,18 @@ export function AuditSummaryCard({ findings, decisions, onRestart }: AuditSummar
         <strong className="text-zinc-200">Result: </strong>
         {accepted} remediation{accepted !== 1 ? 's' : ''} approved and {rejected} exception{rejected !== 1 ? 's' : ''} logged.
       </div>
+      
+      {/* FINAL DECISION STATUS */}
+      <div className={`mt-2 mb-6 rounded-lg border p-4 text-center ${
+        rejected === 0 
+          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400' 
+          : 'border-rose-500/30 bg-rose-500/10 text-rose-400'
+      }`}>
+        <div className="text-[10px] uppercase tracking-widest font-bold mb-1 opacity-80">Final Audit Status</div>
+        <div className="text-xl font-black tracking-tight">
+          {rejected === 0 ? 'APPROVED' : 'INCOMPATIBLE'}
+        </div>
+      </div>
 
       {/* Action Buttons */}
       <div className="flex items-center justify-between gap-3">

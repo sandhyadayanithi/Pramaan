@@ -8,7 +8,8 @@ import { MOCK_AUDIT_FINDINGS, MOCK_AUDIT_SESSION_ID } from '@/lib/mockAuditData'
 import { AuditFinding, DecisionType, FindingDecision } from '@/types/audit';
 
 export default function AuditChatWorkflowPage() {
-  const [findings] = useState<AuditFinding[]>(MOCK_AUDIT_FINDINGS);
+  const [findings, setFindings] = useState<AuditFinding[]>([]);
+  const [complianceResult, setComplianceResult] = useState<any>(null);
   const [decisions, setDecisions] = useState<Record<string, FindingDecision>>({});
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [processingFindingId, setProcessingFindingId] = useState<string | null>(null);
@@ -48,8 +49,41 @@ export default function AuditChatWorkflowPage() {
       
       if (!res.ok) throw new Error("Failed to normalize configuration");
       
-      const data = await res.json();
-      setNormalizedData(data.normalized_configuration);
+      const normalizeData = await res.json();
+      setNormalizedData(normalizeData.normalized_configuration);
+
+      // Stage 3: Call compliance engine
+      const complianceRes = await fetch(`http://127.0.0.1:8000/api/audit/${device.device_id}/compliance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ normalized_configuration: normalizeData.normalized_configuration })
+      });
+      
+      if (!complianceRes.ok) throw new Error("Failed to evaluate compliance");
+      
+      const complianceData = await complianceRes.json();
+      setComplianceResult(complianceData);
+
+      // Map compliance findings to the existing UI's AuditFinding format
+      const mappedFindings: AuditFinding[] = complianceData.findings.map((f: any) => ({
+        id: f.finding_id,
+        resourceName: f.canonical_name,
+        resourceType: 'Router',
+        vendor: device.vendor || 'Unknown',
+        policyControl: f.control_id || 'Unknown',
+        standard: 'Security Baseline',
+        title: f.canonical_name,
+        detectedIssue: `Expected: ${typeof f.required_value === 'object' ? JSON.stringify(f.required_value) : f.required_value}, Actual: ${f.actual_value}`,
+        severity: f.severity,
+        riskScore: 80,
+        evidenceSnippet: f.evidence,
+        evidenceLanguage: 'text',
+        aiExplanation: f.description,
+        remediationAction: `Configure setting to match required value. Comparison: ${f.comparison}`,
+        impactAssessment: 'Non-compliance exposes system to security risks.'
+      }));
+
+      setFindings(mappedFindings);
       setIsAnalyzed(true);
     } catch (err) {
       console.error(err);
@@ -105,6 +139,8 @@ export default function AuditChatWorkflowPage() {
     setProcessingFindingId(null);
     setIsAnalyzed(false);
     setNormalizedData([]);
+    setFindings([]);
+    setComplianceResult(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -156,6 +192,20 @@ export default function AuditChatWorkflowPage() {
             </div>
           )}
 
+          {/* Compliance Summary if Analyzed */}
+          {isAnalyzed && complianceResult && (
+            <div className="rounded-xl border border-blue-900/30 bg-blue-950/20 p-6 text-sm">
+              <h2 className="text-base font-semibold text-blue-400 mb-2">Compliance Evaluation</h2>
+              {complianceResult.contradictions === 0 ? (
+                <div className="text-emerald-400 font-bold">✅ All required security controls satisfied!</div>
+              ) : (
+                <div className="text-blue-300">
+                  Evaluated {complianceResult.total_controls} controls. {complianceResult.passed} passed, {complianceResult.contradictions} contradictions found.
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Render workflow cards only if analyzed */}
           {isAnalyzed && findings.map((finding, idx) => {
             if (idx > currentIndex) return null;
@@ -179,7 +229,7 @@ export default function AuditChatWorkflowPage() {
           })}
 
           {/* Final summary card */}
-          {isAnalyzed && isAuditComplete && (
+          {isAnalyzed && isAuditComplete && findings.length > 0 && (
             <AuditSummaryCard
               findings={findings}
               decisions={decisions}

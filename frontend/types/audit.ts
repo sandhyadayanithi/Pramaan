@@ -2,6 +2,27 @@ export type SeverityLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
 export type DecisionType = 'accept' | 'reject';
 export type DecisionStatus = 'pending' | 'processing' | 'accepted' | 'rejected';
 
+export interface ComplianceFinding {
+  finding_id: string;
+  control_id?: string;
+  canonical_name: string;
+  description: string;
+  required_value: any;
+  actual_value: any;
+  comparison: string;
+  severity: SeverityLevel;
+  evidence: string;
+  status: string;
+}
+
+export interface ComplianceResult {
+  device_id: string;
+  total_controls: number;
+  passed: number;
+  contradictions: number;
+  findings: ComplianceFinding[];
+}
+
 export interface AuditFinding {
   id: string;
   resourceName: string;

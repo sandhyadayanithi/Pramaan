@@ -4,23 +4,20 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Device
 from app.schemas.audit import NormalizeRequest, NormalizeResponse, NormalizedControl
-from app.services import claude_service, matching_service
+from app.schemas.compliance import ComplianceRequest, ComplianceResult
+from app.services import claude_service, matching_service, compliance_service
 
 router = APIRouter(tags=["audit"])
 
 @router.post("/audit/{device_id}/normalize", response_model=NormalizeResponse)
 def normalize_configuration(device_id: str, request: NormalizeRequest, db: Session = Depends(get_db)):
-    # 1. Validate device exists
     device = db.query(Device).filter(Device.device_id == device_id).first()
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
         
-    # 2. Extract settings via Claude
     extracted_settings = claude_service.extract_security_settings(request.actual_configuration)
-    
     normalized_controls = []
     
-    # 3. Match against canonical dictionary
     for setting in extracted_settings:
         match_result = matching_service.find_best_canonical_match(setting, db)
         
@@ -38,7 +35,6 @@ def normalize_configuration(device_id: str, request: NormalizeRequest, db: Sessi
                 )
             )
         else:
-            # 4. Propose new control if no adequate match
             proposal = claude_service.propose_new_control(setting)
             normalized_controls.append(
                 NormalizedControl(
@@ -54,4 +50,18 @@ def normalize_configuration(device_id: str, request: NormalizeRequest, db: Sessi
     return NormalizeResponse(
         device_id=device_id,
         normalized_configuration=normalized_controls
+    )
+
+@router.post("/audit/{device_id}/compliance", response_model=ComplianceResult)
+def run_compliance(device_id: str, request: ComplianceRequest, db: Session = Depends(get_db)):
+    device = db.query(Device).filter(Device.device_id == device_id).first()
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+        
+    required_config = device.required_configuration or {}
+    
+    return compliance_service.evaluate_compliance(
+        device_id=device_id,
+        required_config=required_config,
+        normalized_config=request.normalized_configuration
     )
