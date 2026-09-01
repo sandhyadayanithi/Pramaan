@@ -8,12 +8,9 @@ import { MOCK_AUDIT_FINDINGS, MOCK_AUDIT_SESSION_ID } from '@/lib/mockAuditData'
 import { AuditFinding, DecisionType, FindingDecision } from '@/types/audit';
 
 export default function AuditChatWorkflowPage() {
-<<<<<<< HEAD
-  const [findings, setFindings] = useState<AuditFinding[]>(MOCK_AUDIT_FINDINGS);
-=======
   const [findings, setFindings] = useState<AuditFinding[]>([]);
   const [complianceResult, setComplianceResult] = useState<any>(null);
->>>>>>> 08c34b61a7326f22ca99a8e9b88fbf3dab3b72bb
+  const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const [decisions, setDecisions] = useState<Record<string, FindingDecision>>({});
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [processingFindingId, setProcessingFindingId] = useState<string | null>(null);
@@ -58,53 +55,54 @@ export default function AuditChatWorkflowPage() {
       });
 
       if (!res.ok) throw new Error("Failed to normalize configuration");
-<<<<<<< HEAD
-
-      const data = await res.json();
-      setNormalizedData(data.normalized_configuration);
-
-      if (data.findings && data.findings.length > 0) {
-        setFindings(data.findings);
-      }
-
-=======
-      
       const normalizeData = await res.json();
       setNormalizedData(normalizeData.normalized_configuration);
 
-      // Stage 3: Call compliance engine
-      const complianceRes = await fetch(`http://127.0.0.1:8000/api/audit/${device.device_id}/compliance`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ normalized_configuration: normalizeData.normalized_configuration })
-      });
-      
-      if (!complianceRes.ok) throw new Error("Failed to evaluate compliance");
-      
-      const complianceData = await complianceRes.json();
-      setComplianceResult(complianceData);
+      // Stage 3: Call compliance engine or use findings if already returned by backend
+      // Note: Backend might already return findings in 'res' if generate_compliance_findings was used
+      let mappedFindings: AuditFinding[] = [];
+      let compResult = null;
 
-      // Map compliance findings to the existing UI's AuditFinding format
-      const mappedFindings: AuditFinding[] = complianceData.findings.map((f: any) => ({
-        id: f.finding_id,
-        resourceName: f.canonical_name,
-        resourceType: 'Router',
-        vendor: device.vendor || 'Unknown',
-        policyControl: f.control_id || 'Unknown',
-        standard: 'Security Baseline',
-        title: f.canonical_name,
-        detectedIssue: `Expected: ${typeof f.required_value === 'object' ? JSON.stringify(f.required_value) : f.required_value}, Actual: ${f.actual_value}`,
-        severity: f.severity,
-        riskScore: 80,
-        evidenceSnippet: f.evidence,
-        evidenceLanguage: 'text',
-        aiExplanation: f.description,
-        remediationAction: `Configure setting to match required value. Comparison: ${f.comparison}`,
-        impactAssessment: 'Non-compliance exposes system to security risks.'
-      }));
+      if (normalizeData.findings && normalizeData.findings.length > 0) {
+          // Backend did both
+          mappedFindings = normalizeData.findings;
+          compResult = {
+              total_controls: normalizeData.normalized_configuration.length,
+              passed: normalizeData.normalized_configuration.length - normalizeData.findings.length,
+              contradictions: normalizeData.findings.length
+          };
+      } else {
+          // Fallback if compliance engine is separate
+          const complianceRes = await fetch(`http://127.0.0.1:8000/api/audit/${device.device_id}/compliance`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ normalized_configuration: normalizeData.normalized_configuration })
+          });
+          
+          if (!complianceRes.ok) throw new Error("Failed to evaluate compliance");
+          
+          compResult = await complianceRes.json();
+          mappedFindings = compResult.findings.map((f: any) => ({
+            id: f.finding_id || f.id,
+            resourceName: f.canonical_name || f.resourceName,
+            resourceType: 'Router',
+            vendor: device.vendor || 'Unknown',
+            policyControl: f.control_id || 'Unknown',
+            standard: 'Security Baseline',
+            title: f.canonical_name || f.title,
+            detectedIssue: f.detectedIssue || `Expected: ${typeof f.required_value === 'object' ? JSON.stringify(f.required_value) : f.required_value}, Actual: ${f.actual_value}`,
+            severity: f.severity,
+            riskScore: 80,
+            evidenceSnippet: f.evidence || f.evidenceSnippet,
+            evidenceLanguage: 'text',
+            aiExplanation: f.description || f.aiExplanation,
+            remediationAction: f.remediationAction || `Configure setting to match required value. Comparison: ${f.comparison}`,
+            impactAssessment: 'Non-compliance exposes system to security risks.'
+          }));
+      }
 
+      setComplianceResult(compResult);
       setFindings(mappedFindings);
->>>>>>> 08c34b61a7326f22ca99a8e9b88fbf3dab3b72bb
       setIsAnalyzed(true);
     } catch (err) {
       console.error('Audit analysis failed:', err);
@@ -163,6 +161,48 @@ export default function AuditChatWorkflowPage() {
     setFindings([]);
     setComplianceResult(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleGenerateReport = async () => {
+    if (!device || !complianceResult) return;
+    setIsGeneratingReport(true);
+    try {
+      const payload = {
+        device_id: device.device_id,
+        total_controls: complianceResult.total_controls,
+        passed: complianceResult.passed,
+        contradictions: complianceResult.contradictions,
+        findings: findings,
+        decisions: Object.fromEntries(
+          Object.entries(decisions).map(([k, v]) => [k, v.decision])
+        )
+      };
+
+      const res = await fetch(`http://127.0.0.1:8000/api/audit/${device.device_id}/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (!res.ok) {
+        throw new Error("Failed to generate report");
+      }
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `compliance_report_${device.device_id}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error(err);
+      alert("Error generating report. See console.");
+    } finally {
+      setIsGeneratingReport(false);
+    }
   };
 
   const completedCount = Object.keys(decisions).length;
@@ -260,6 +300,8 @@ export default function AuditChatWorkflowPage() {
               findings={findings}
               decisions={decisions}
               onRestart={handleRestart}
+              onGenerateReport={handleGenerateReport}
+              isGeneratingReport={isGeneratingReport}
             />
           )}
         </div>

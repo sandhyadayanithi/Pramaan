@@ -9,9 +9,11 @@ interface AuditSummaryCardProps {
   findings: AuditFinding[];
   decisions: Record<string, FindingDecision>;
   onRestart: () => void;
+  onGenerateReport?: () => void;
+  isGeneratingReport?: boolean;
 }
 
-export function AuditSummaryCard({ findings, decisions, onRestart }: AuditSummaryCardProps) {
+export function AuditSummaryCard({ findings, decisions, onRestart, onGenerateReport, isGeneratingReport }: AuditSummaryCardProps) {
   const total = findings.length;
   const accepted = Object.values(decisions).filter((d) => d.decision === 'accept').length;
   const rejected = Object.values(decisions).filter((d) => d.decision === 'reject').length;
@@ -73,9 +75,35 @@ export function AuditSummaryCard({ findings, decisions, onRestart }: AuditSummar
           : 'border-rose-500/30 bg-rose-500/10 text-rose-400'
       }`}>
         <div className="text-[10px] uppercase tracking-widest font-bold mb-1 opacity-80">Final Audit Status</div>
-        <div className="text-xl font-black tracking-tight">
+        <div className="text-xl font-black tracking-tight mb-2">
           {rejected === 0 ? 'APPROVED' : 'INCOMPATIBLE'}
         </div>
+
+        {rejected === 0 ? (
+          <div className="text-xs mt-2 opacity-90">
+            The device satisfies the required security baseline and is ready for connection.
+          </div>
+        ) : (
+          <div className="text-xs mt-2 opacity-90">
+            This device cannot be approved because a required security condition was rejected.
+          </div>
+        )}
+
+        {/* REJECTED LIST IF INCOMPATIBLE */}
+        {rejected > 0 && (
+          <div className="mt-4 text-left border-t border-rose-500/20 pt-4">
+             <div className="text-xs font-bold mb-2">Rejected Requirements:</div>
+             <ul className="text-xs space-y-2">
+               {findings.filter(f => decisions[f.id]?.decision === 'reject').map(f => (
+                 <li key={f.id} className="bg-rose-950/30 p-2 rounded border border-rose-900/30 text-rose-200">
+                   <div className="font-mono font-semibold mb-1">{f.canonical_name || f.title}</div>
+                   <div className="text-rose-300/80">Required: {f.detectedIssue.split(', Actual')[0].replace('Expected: ', '')}</div>
+                   <div className="text-rose-300/80">Decision: Rejected</div>
+                 </li>
+               ))}
+             </ul>
+          </div>
+        )}
       </div>
 
       {/* Action Buttons */}
@@ -89,13 +117,26 @@ export function AuditSummaryCard({ findings, decisions, onRestart }: AuditSummar
           <span>Restart</span>
         </button>
 
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-white transition-colors"
-        >
-          <span>Back to Dashboard</span>
-          <ArrowRight size={13} />
-        </Link>
+        <div className="flex items-center gap-3">
+          {rejected === 0 && onGenerateReport && (
+            <button
+              type="button"
+              onClick={onGenerateReport}
+              disabled={isGeneratingReport}
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 hover:bg-blue-500 px-4 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50"
+            >
+              <span>{isGeneratingReport ? 'Generating PDF...' : 'Generate Compliance Report'}</span>
+            </button>
+          )}
+
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-white transition-colors"
+          >
+            <span>Back to Dashboard</span>
+            <ArrowRight size={13} />
+          </Link>
+        </div>
       </div>
     </div>
   );

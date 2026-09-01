@@ -182,7 +182,7 @@ def normalize_configuration(device_id: str, request: NormalizeRequest, db: Sessi
             )
 
     # 6. Compare actual normalized configuration against required configuration to produce findings
-    findings = generate_compliance_findings(device, normalized_controls, actual_config_text)
+    findings = generate_compliance_findings(device, normalized_controls, request.actual_configuration)
 
     return NormalizeResponse(
         device_id=device_id,
@@ -203,4 +203,32 @@ def run_compliance(device_id: str, request: ComplianceRequest, db: Session = Dep
         device_id=device_id,
         required_config=required_config,
         normalized_config=request.normalized_configuration
+    )
+
+@router.post("/audit/{device_id}/report")
+def generate_report(device_id: str, request: ReportRequest, db: Session = Depends(get_db)):
+    device = db.query(Device).filter(Device.device_id == device_id).first()
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+        
+    # Check if any decision was 'reject' -> INCOMPATIBLE
+    for finding_id, decision in request.decisions.items():
+        if decision.lower() == 'reject':
+            raise HTTPException(status_code=400, detail="Cannot generate report for INCOMPATIBLE audit (rejected findings present).")
+            
+    audit_data = request.dict()
+    
+    # 1. Claude API call to get executive summary narrative
+    narrative = claude_service.generate_report_narrative(audit_data)
+    
+    # 2. PDF Generator Service
+    pdf_bytes = pdf_service.generate_compliance_pdf(device, audit_data, narrative)
+    
+    # Return as streaming response (file download)
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename=compliance_report_{device_id}.pdf"
+        }
     )
