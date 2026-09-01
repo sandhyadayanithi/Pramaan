@@ -8,16 +8,17 @@ import { MOCK_AUDIT_FINDINGS, MOCK_AUDIT_SESSION_ID } from '@/lib/mockAuditData'
 import { AuditFinding, DecisionType, FindingDecision } from '@/types/audit';
 
 export default function AuditChatWorkflowPage() {
-  const [findings] = useState<AuditFinding[]>(MOCK_AUDIT_FINDINGS);
+  const [findings, setFindings] = useState<AuditFinding[]>(MOCK_AUDIT_FINDINGS);
   const [decisions, setDecisions] = useState<Record<string, FindingDecision>>({});
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [processingFindingId, setProcessingFindingId] = useState<string | null>(null);
 
-  // New states for Stage 2
+  // Workflow integration states
   const [device, setDevice] = useState<any>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isAnalyzed, setIsAnalyzed] = useState(false);
   const [normalizedData, setNormalizedData] = useState<any[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
 
   useEffect(() => {
     const stored = sessionStorage.getItem('selectedDevice');
@@ -32,27 +33,37 @@ export default function AuditChatWorkflowPage() {
     if (!device) return;
     setIsAnalyzing(true);
     try {
-      // Dummy configuration payload
-      const dummyConfig = {
-        "ssh": { "enabled": true, "version": 2 },
-        "telnet": { "enabled": true },
-        "password": { "minimum_length": 8 },
-        "logging": { "enabled": true }
-      };
+      // 1. Collect actual configuration from device via Vendor Collector -> stored in Redis
+      const collectRes = await fetch(`http://127.0.0.1:8000/api/devices/${device.device_id}/collect-config`, {
+        method: 'POST',
+      });
+      
+      let sessionId: string | null = null;
+      if (collectRes.ok) {
+        const collectData = await collectRes.json();
+        sessionId = collectData.session_id;
+        setActiveSessionId(sessionId);
+      }
 
+      // 2. Pass session_id to normalize endpoint to extract settings via Claude, match canonical controls & evaluate compliance
       const res = await fetch(`http://127.0.0.1:8000/api/audit/${device.device_id}/normalize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actual_configuration: JSON.stringify(dummyConfig) })
+        body: JSON.stringify(sessionId ? { session_id: sessionId } : { actual_configuration: "version 17.3\nline vty 0 15\n transport input telnet ssh" })
       });
-      
+
       if (!res.ok) throw new Error("Failed to normalize configuration");
-      
+
       const data = await res.json();
       setNormalizedData(data.normalized_configuration);
+
+      if (data.findings && data.findings.length > 0) {
+        setFindings(data.findings);
+      }
+
       setIsAnalyzed(true);
     } catch (err) {
-      console.error(err);
+      console.error('Audit analysis failed:', err);
       alert("Failed to analyze configuration. See console for details.");
     } finally {
       setIsAnalyzing(false);
@@ -71,7 +82,7 @@ export default function AuditChatWorkflowPage() {
         decision,
         timestamp: formattedTimestamp,
         remediatedBy: 'Auditor',
-        auditSessionId: MOCK_AUDIT_SESSION_ID,
+        auditSessionId: activeSessionId || MOCK_AUDIT_SESSION_ID,
         status: 'COMPLETED',
       };
       setDecisions((prev) => ({ ...prev, [findingId]: newDecision }));
@@ -120,21 +131,26 @@ export default function AuditChatWorkflowPage() {
           {/* Analyze Configuration Stage */}
           {!isAnalyzed ? (
             <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-6">
-              <h2 className="text-lg font-semibold text-zinc-100">Stage 2: Analyze Configuration</h2>
+              <h2 className="text-lg font-semibold text-zinc-100">Stage 2: Fetch &amp; Analyze Configuration</h2>
               <p className="mt-2 text-sm text-zinc-400">
-                Extract security settings from {device ? `${device.vendor} ${device.model}` : 'the selected device'} and match against the canonical dictionary.
+                Collect raw configuration from {device ? `${device.vendor} (${device.device_id})` : 'the selected device'}, store temporarily in Redis, extract security settings via Claude, and match against canonical controls.
               </p>
               <button
                 onClick={handleAnalyze}
                 disabled={isAnalyzing || !device}
                 className="mt-4 rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 hover:bg-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
-                {isAnalyzing ? 'Analyzing...' : 'Analyze Configuration'}
+                {isAnalyzing ? 'Collecting & Analyzing...' : 'Collect & Analyze Configuration'}
               </button>
             </div>
           ) : (
             <div className="rounded-xl border border-emerald-900/30 bg-emerald-950/20 p-6">
-              <h2 className="text-lg font-semibold text-emerald-400">Configuration Normalized</h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold text-emerald-400">Configuration Normalized</h2>
+                {activeSessionId && (
+                  <span className="font-mono text-xs text-zinc-500">Session: {activeSessionId}</span>
+                )}
+              </div>
               <div className="mt-4 space-y-3">
                 {normalizedData.map((ctrl, idx) => (
                   <div key={idx} className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-3 text-sm">
