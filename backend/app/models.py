@@ -1,6 +1,6 @@
-from sqlalchemy import Column, String, Text, DateTime
-from sqlalchemy.dialects.postgresql import JSONB
 from datetime import datetime
+from sqlalchemy import Column, String, Text, DateTime, JSON
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.database import Base
 
@@ -16,7 +16,8 @@ class Device(Base):
     vendor = Column(String)
     model = Column(String)
     device_type = Column(String)
-    required_configuration = Column(JSONB)
+    required_configuration = Column(JSONType)
+
 
 class SecurityControl(Base):
     __tablename__ = "security_controls"
