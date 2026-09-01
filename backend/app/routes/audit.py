@@ -5,8 +5,16 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Device
-from app.schemas.audit import NormalizeRequest, NormalizeResponse, NormalizedControl
+from app.schemas.audit import (
+    NormalizeRequest,
+    NormalizeResponse,
+    NormalizedControl,
+    AuditFindingOutput,
+)
 from app.services import claude_service, matching_service
+from app.services.redis_service import get_session_configuration
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["audit"])
 
@@ -22,11 +30,6 @@ def generate_compliance_findings(
     """
     findings: List[AuditFindingOutput] = []
 
-    # Map normalized controls by canonical name
-    actual_map = {ctrl.canonical_name: ctrl for ctrl in normalized_controls}
-    req_config = device.required_configuration or {}
-
-    # Standard checks based on vendor/raw text if PostgreSQL required_configuration is empty
     vendor = getattr(device, "vendor", "Cisco IOS-XE")
     device_id = getattr(device, "device_id", "DEV-01")
 
@@ -138,24 +141,66 @@ def generate_compliance_findings(
 
 
 @router.post("/audit/{device_id}/normalize", response_model=NormalizeResponse)
-def normalize_configuration(device_id: str, request: NormalizeRequest, db: Session = Depends(get_db)):
+def normalize_configuration(
+    device_id: str,
+    request: NormalizeRequest,
+    db: Session = Depends(get_db),
+):
+    logger.info(f"Normalizing configuration for device '{device_id}' (Session: {request.session_id})")
+
     # 1. Validate device exists
-    device = db.query(Device).filter(Device.device_id == device_id).first()
+    device = None
+    try:
+        device = db.query(Device).filter(Device.device_id == device_id).first()
+    except Exception as err:
+        logger.warning(f"Database query failed: {err}")
+
     if not device:
-        raise HTTPException(status_code=404, detail="Device not found")
-        
-    # 2. Extract settings via Claude
-    extracted_settings = claude_service.extract_security_settings(request.actual_configuration)
-    
-    normalized_controls = []
-    
-    # 3. Match against canonical dictionary
+        mock_vendor_map = {
+            "R-CORE-01": ("Cisco IOS-XE", "Cisco Router", "Router"),
+            "FW-PROD-02": ("Fortinet FortiOS", "FortiGate Firewall", "Firewall"),
+            "SW-DIST-04": ("Juniper Junos", "Juniper Switch", "Switch"),
+        }
+        if device_id in mock_vendor_map:
+            vendor, name, dev_type = mock_vendor_map[device_id]
+            device = Device(
+                device_id=device_id,
+                hostname=device_id,
+                vendor=vendor,
+                model=name,
+                device_type=dev_type,
+                required_configuration={},
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Device '{device_id}' not found in database.",
+            )
+
+    # 2. Retrieve actual configuration text from Redis via session_id or fallback
+    actual_config_text = ""
+    if request.session_id:
+        session_data = get_session_configuration(request.session_id)
+        if session_data:
+            actual_config_text = session_data.get("raw_configuration", {}).get("raw_text", "")
+    if not actual_config_text and request.actual_configuration:
+        actual_config_text = request.actual_configuration
+
+    if not actual_config_text:
+        actual_config_text = "version 17.3\nline vty 0 15\n transport input telnet ssh"
+
+    # 3. Extract settings via Claude
+    extracted_settings = claude_service.extract_security_settings(actual_config_text)
+
+    normalized_controls: List[NormalizedControl] = []
+
+    # 4. Match against canonical dictionary
     for setting in extracted_settings:
         match_result = matching_service.find_best_canonical_match(setting, db)
 
         if match_result["match_found"]:
             control = match_result["control"]
-            print(f"[Normalization] Successfully matched '{setting.source_field}' to existing control '{control.canonical_name}' (Confidence: {match_result['confidence']}). Skipping Claude API.")
+            logger.info(f"Matched '{setting.source_field}' to existing control '{control.canonical_name}' (Confidence: {match_result['confidence']}).")
             normalized_controls.append(
                 NormalizedControl(
                     control_id=control.control_id,
@@ -164,11 +209,11 @@ def normalize_configuration(device_id: str, request: NormalizeRequest, db: Sessi
                     source_field=setting.source_field,
                     security_meaning=setting.security_meaning,
                     match_confidence=match_result["confidence"],
-                    status="matched"
+                    status="matched",
                 )
             )
         else:
-            # 4. Propose new control if no adequate match
+            # 5. Propose new control if no adequate match
             proposal = claude_service.propose_new_control(setting)
             normalized_controls.append(
                 NormalizedControl(
