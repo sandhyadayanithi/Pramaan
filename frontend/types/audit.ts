@@ -25,6 +25,8 @@ export interface ComplianceResult {
 
 export interface AuditFinding {
   id: string;
+  /** Present when the finding came from the compliance engine rather than normalize. */
+  canonical_name?: string;
   resourceName: string;
   resourceType: 'Router' | 'Firewall' | 'Switch' | 'Cloud Infrastructure' | 'Gateway';
   vendor: string;

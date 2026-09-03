@@ -6,6 +6,7 @@ import { FindingCard } from '@/components/chat/FindingCard';
 import { AuditSummaryCard } from '@/components/chat/AuditSummaryCard';
 import { MOCK_AUDIT_FINDINGS, MOCK_AUDIT_SESSION_ID } from '@/lib/mockAuditData';
 import { AuditFinding, DecisionType, FindingDecision } from '@/types/audit';
+import { API_BASE } from '@/lib/api';
 
 export default function AuditChatWorkflowPage() {
   const [findings, setFindings] = useState<AuditFinding[]>([]);
@@ -21,6 +22,8 @@ export default function AuditChatWorkflowPage() {
   const [isAnalyzed, setIsAnalyzed] = useState(false);
   const [normalizedData, setNormalizedData] = useState<any[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [collectionNotice, setCollectionNotice] = useState<string | null>(null);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
   useEffect(() => {
     const stored = sessionStorage.getItem('selectedDevice');
@@ -34,21 +37,29 @@ export default function AuditChatWorkflowPage() {
   const handleAnalyze = async () => {
     if (!device) return;
     setIsAnalyzing(true);
+    setAnalyzeError(null);
     try {
-      // 1. Collect actual configuration from device via Vendor Collector -> stored in Redis
-      const collectRes = await fetch(`http://127.0.0.1:8000/api/devices/${device.device_id}/collect-config`, {
+      // 1. Collect actual configuration -> stored in Redis.
+      // Standard devices go through their vendor collector; external devices are read
+      // live off the simulated lab device over SSH with netmiko.
+      const collectRes = await fetch(`${API_BASE}/api/devices/${device.device_id}/collect-config`, {
         method: 'POST',
       });
-      
+
       let sessionId: string | null = null;
       if (collectRes.ok) {
         const collectData = await collectRes.json();
         sessionId = collectData.session_id;
         setActiveSessionId(sessionId);
+        setCollectionNotice(collectData.message ?? null);
+      } else if (device.is_external) {
+        // There is no stand-in configuration for a real device - surface the SSH failure.
+        const body = await collectRes.json().catch(() => null);
+        throw new Error(body?.detail ?? 'Could not read the configuration from the external device.');
       }
 
       // 2. Pass session_id to normalize endpoint to extract settings via Claude, match canonical controls & evaluate compliance
-      const res = await fetch(`http://127.0.0.1:8000/api/audit/${device.device_id}/normalize`, {
+      const res = await fetch(`${API_BASE}/api/audit/${device.device_id}/normalize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(sessionId ? { session_id: sessionId } : { actual_configuration: "version 17.3\nline vty 0 15\n transport input telnet ssh" })
@@ -73,7 +84,7 @@ export default function AuditChatWorkflowPage() {
           };
       } else {
           // Fallback if compliance engine is separate
-          const complianceRes = await fetch(`http://127.0.0.1:8000/api/audit/${device.device_id}/compliance`, {
+          const complianceRes = await fetch(`${API_BASE}/api/audit/${device.device_id}/compliance`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ normalized_configuration: normalizeData.normalized_configuration })
@@ -106,7 +117,7 @@ export default function AuditChatWorkflowPage() {
       setIsAnalyzed(true);
     } catch (err) {
       console.error('Audit analysis failed:', err);
-      alert("Failed to analyze configuration. See console for details.");
+      setAnalyzeError(err instanceof Error ? err.message : 'Failed to analyze configuration.');
     } finally {
       setIsAnalyzing(false);
     }
@@ -160,6 +171,8 @@ export default function AuditChatWorkflowPage() {
     setNormalizedData([]);
     setFindings([]);
     setComplianceResult(null);
+    setCollectionNotice(null);
+    setAnalyzeError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -178,7 +191,7 @@ export default function AuditChatWorkflowPage() {
         )
       };
 
-      const res = await fetch(`http://127.0.0.1:8000/api/audit/${device.device_id}/report`, {
+      const res = await fetch(`${API_BASE}/api/audit/${device.device_id}/report`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -221,6 +234,14 @@ export default function AuditChatWorkflowPage() {
               <p className="mt-2 text-sm text-zinc-400">
                 Collect raw configuration from {device ? `${device.vendor} (${device.device_id})` : 'the selected device'}, store temporarily in Redis, extract security settings via Claude, and match against canonical controls.
               </p>
+              {device?.is_external && (
+                <p className="mt-2 text-xs text-amber-400/90">
+                  External device &mdash; the configuration is read live over SSH from the connected {device.model?.toLowerCase() ?? 'network device'}.
+                </p>
+              )}
+              {analyzeError && (
+                <p className="mt-3 rounded-lg border border-red-900/40 bg-red-950/30 px-3 py-2 text-xs text-red-300">{analyzeError}</p>
+              )}
               <button
                 onClick={handleAnalyze}
                 disabled={isAnalyzing || !device}
@@ -237,6 +258,7 @@ export default function AuditChatWorkflowPage() {
                   <span className="font-mono text-xs text-zinc-500">Session: {activeSessionId}</span>
                 )}
               </div>
+              {collectionNotice && <p className="mt-2 text-xs text-zinc-500">{collectionNotice}</p>}
               <div className="mt-4 space-y-3">
                 {normalizedData.map((ctrl, idx) => (
                   <div key={idx} className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-3 text-sm">

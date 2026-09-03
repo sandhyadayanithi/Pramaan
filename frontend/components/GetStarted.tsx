@@ -3,6 +3,7 @@ import { useRouter } from 'next/navigation';
 import { Check, ExternalLink, Shield, Sparkles } from 'lucide-react';
 import { DeviceModal } from '@/components/DeviceModal';
 import { DeviceSelector, type DeviceOption } from '@/components/DeviceSelector';
+import { getDevice, listDevices } from '@/lib/api';
 
 export function GetStarted() {
   const router = useRouter();
@@ -16,19 +17,10 @@ export function GetStarted() {
   const [standardNotice, setStandardNotice] = useState(false);
 
   useEffect(() => {
-    async function fetchDevices() {
-      try {
-        const res = await fetch('http://127.0.0.1:8000/api/devices');
-        if (!res.ok) throw new Error('Failed to fetch devices');
-        const data = await res.json();
-        setDevices(data);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setIsLoading(false);
-      }
-    }
-    fetchDevices();
+    listDevices()
+      .then((data) => setDevices(data as DeviceOption[]))
+      .catch((err) => console.error(err))
+      .finally(() => setIsLoading(false));
   }, []);
 
   const handleSuccess = (deviceId: string) => {
@@ -62,9 +54,7 @@ export function GetStarted() {
               if (!selected) return;
               setIsFetchingDevice(true);
               try {
-                const res = await fetch(`http://127.0.0.1:8000/api/devices/${selected.device_id}`);
-                if (!res.ok) throw new Error('Failed to fetch device details');
-                const fullDevice = await res.json();
+                const fullDevice = await getDevice(selected.device_id);
                 sessionStorage.setItem('selectedDevice', JSON.stringify(fullDevice));
                 router.push('/chat');
               } catch (err) {
@@ -92,11 +82,11 @@ export function GetStarted() {
               Configure External Device
             </button>
           </div>
-          <div className="mt-4 flex items-center gap-2 rounded-[10px] bg-[hsl(var(--accent)/.18)] px-3.5 py-3 text-[12px] font-semibold text-[hsl(var(--primary))]" data-testid="status-coming-soon"><Sparkles size={15} /> Coming Soon — external device support is on the way.</div>
+          <div className="mt-4 flex items-start gap-2 rounded-[10px] bg-[hsl(var(--accent)/.18)] px-3.5 py-3 text-[12px] font-semibold leading-5 text-[hsl(var(--primary))]" data-testid="status-external-supported"><Sparkles size={15} className="mt-0.5 shrink-0" /> Pramaan scans for the device, pulls its live configuration over SSH, and runs the same audit as a standard device.</div>
         </div>
       </div>
       {successId && <div className="fixed bottom-5 right-5 z-30 flex max-w-[340px] items-start gap-3 rounded-[13px] border border-[hsl(var(--accent)/.45)] bg-[hsl(var(--primary))] px-4 py-3.5 text-[hsl(var(--primary-foreground))] shadow-[0_18px_45px_hsl(184_44%_14%/.25)]" role="status" data-testid="status-device-success"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-[hsl(var(--accent))] text-[hsl(var(--primary))]"><Check size={14} strokeWidth={3} /></span><div><div className="text-[12px] font-bold">Device added successfully</div><div className="mt-1 font-mono text-[10px] text-[hsl(var(--primary-foreground)/.6)]">{successId} is ready for review.</div></div></div>}
-      <DeviceModal open={modalOpen} mode={modalMode} standardDevice={modalMode === 'standard' ? selected : null} onClose={() => setModalOpen(false)} onSuccess={handleSuccess} />
+      <DeviceModal open={modalOpen} mode={modalMode} standardDevice={modalMode === 'standard' && selected ? { name: selected.model, vendor: selected.vendor } : null} onClose={() => setModalOpen(false)} onSuccess={handleSuccess} />
     </section>
   );
 }

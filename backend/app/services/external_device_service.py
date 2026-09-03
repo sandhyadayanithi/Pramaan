@@ -1,0 +1,456 @@
+"""External (lab-simulated) network device support.
+
+Standard devices are read from PostgreSQL and their configuration is produced by the
+vendor collectors in ``app.services.collectors``. External devices are registered by the
+user at runtime, discovered on the network, and their configuration is pulled live over
+SSH with netmiko. Everything downstream of collection (normalization, matching,
+accept/reject, PDF) is shared with the standard workflow.
+"""
+
+import json
+import logging
+import os
+import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+
+from app.services.collectors.base import RawConfiguration
+from app.services.redis_service import get_redis_client
+
+logger = logging.getLogger(__name__)
+
+EXTERNAL_DEVICE_KEY_PREFIX = "external_device:"
+EXTERNAL_DEVICE_TTL_SECONDS = 86400  # 24 hours
+
+# Seconds allowed for a single netmiko TCP/SSH handshake during discovery.
+DISCOVERY_TIMEOUT_SECONDS = int(os.getenv("EXTERNAL_LAB_DISCOVERY_TIMEOUT", "8"))
+# Seconds allowed for the (much slower) full configuration pull.
+COLLECTION_TIMEOUT_SECONDS = int(os.getenv("EXTERNAL_LAB_COLLECTION_TIMEOUT", "20"))
+
+
+@dataclass(frozen=True)
+class LabDeviceProfile:
+    """A single simulated network device running in an online lab."""
+
+    lab_key: str
+    vendor: str
+    model: str
+    device_type: str
+    netmiko_device_type: str
+    host: str
+    username: str
+    password: str
+    command: str
+    identity_command: str
+    port: int = 22
+    conn_timeout: int = DISCOVERY_TIMEOUT_SECONDS
+
+
+def _lab_env(name: str, suffix: str, default: str) -> str:
+    return os.getenv(f"EXTERNAL_LAB_{name}_{suffix}", default)
+
+
+def _lab_profiles() -> Dict[str, LabDeviceProfile]:
+    """The four simulated lab devices Pramaan can connect to.
+
+    Hosts and credentials default to the lab topology values but every field is
+    overridable through ``EXTERNAL_LAB_<DEVICE>_<FIELD>`` environment variables so the
+    same code runs against a relocated lab without edits.
+    """
+    return {
+        "cisco router": LabDeviceProfile(
+            lab_key="cisco router",
+            vendor="Cisco IOS-XE",
+            model="Cisco Router",
+            device_type="Router",
+            netmiko_device_type="cisco_ios",
+            host=_lab_env("CISCO_ROUTER", "HOST", "192.168.0.200"),
+            username=_lab_env("CISCO_ROUTER", "USERNAME", "admin"),
+            password=_lab_env("CISCO_ROUTER", "PASSWORD", "PramaanTest123"),
+            port=int(_lab_env("CISCO_ROUTER", "PORT", "22")),
+            command="show running-config",
+            identity_command="show version",
+        ),
+        "cisco switch": LabDeviceProfile(
+            lab_key="cisco switch",
+            vendor="Cisco IOS-XE",
+            model="Cisco Switch",
+            device_type="Switch",
+            netmiko_device_type="cisco_ios",
+            host=_lab_env("CISCO_SWITCH", "HOST", "192.168.0.201"),
+            username=_lab_env("CISCO_SWITCH", "USERNAME", "admin"),
+            password=_lab_env("CISCO_SWITCH", "PASSWORD", "PramaanTest123"),
+            port=int(_lab_env("CISCO_SWITCH", "PORT", "22")),
+            command="show running-config",
+            identity_command="show version",
+        ),
+        "cisco firewall": LabDeviceProfile(
+            lab_key="cisco firewall",
+            vendor="Cisco ASA",
+            model="Cisco ASA Firewall",
+            device_type="Firewall",
+            netmiko_device_type="cisco_asa",
+            host=_lab_env("CISCO_FIREWALL", "HOST", "192.168.0.203"),
+            username=_lab_env("CISCO_FIREWALL", "USERNAME", "admin"),
+            password=_lab_env("CISCO_FIREWALL", "PASSWORD", "Pramaan@2026X"),
+            port=int(_lab_env("CISCO_FIREWALL", "PORT", "22")),
+            command="show running-config",
+            identity_command="show version",
+        ),
+        "fortinet firewall": LabDeviceProfile(
+            lab_key="fortinet firewall",
+            vendor="Fortinet FortiOS",
+            model="FortiGate Firewall",
+            device_type="Firewall",
+            netmiko_device_type="fortinet",
+            host=_lab_env("FORTINET_FIREWALL", "HOST", "192.168.0.202"),
+            username=_lab_env("FORTINET_FIREWALL", "USERNAME", "admin"),
+            password=_lab_env("FORTINET_FIREWALL", "PASSWORD", "PramaanTest123"),
+            port=int(_lab_env("FORTINET_FIREWALL", "PORT", "22")),
+            command="show full-configuration",
+            identity_command="get system status",
+        ),
+    }
+
+
+SUPPORTED_LAB_KEYS = ["cisco router", "cisco switch", "cisco firewall", "fortinet firewall"]
+
+# Words that narrow a vendor string down to one class of lab device.
+_ROLE_HINTS = {
+    "router": ("router", "routing", "rtr", "edge", "gateway"),
+    "switch": ("switch", "switching", "sw", "l2", "l3"),
+    "firewall": ("firewall", "fw", "asa", "fortigate", "forti", "ngfw", "utm"),
+}
+
+
+def _normalize_vendor_key(vendor: str) -> str:
+    return re.sub(r"[^a-z0-9 ]+", " ", re.sub(r"\s+", " ", vendor.strip().lower())).strip()
+
+
+def _role_of(lab_key: str) -> str:
+    return lab_key.rsplit(" ", 1)[-1]
+
+
+def candidate_lab_profiles(vendor: str) -> List[LabDeviceProfile]:
+    """Resolve a free-text vendor string to the lab devices it could refer to.
+
+    ``"Cisco ASA"`` narrows to one profile; a bare ``"Cisco"`` matches all three Cisco
+    labs and the ambiguity is resolved by discovery - whichever of them is reachable is
+    the device that is actually nearby.
+    """
+    profiles = _lab_profiles()
+    key = _normalize_vendor_key(vendor)
+    if not key:
+        raise ValueError("Vendor must be provided to locate a lab device.")
+
+    tokens = set(key.split())
+
+    # Exact lab key, e.g. "cisco switch".
+    if key in profiles:
+        return [profiles[key]]
+
+    manufacturers = {"cisco": ("cisco",), "fortinet": ("fortinet", "fortigate", "forti")}
+    matched_manufacturers = {
+        name for name, aliases in manufacturers.items()
+        if any(alias in key for alias in aliases)
+    }
+
+    if not matched_manufacturers:
+        raise ValueError(
+            f"Unsupported external lab vendor '{vendor}'. "
+            f"Supported lab devices: {', '.join(SUPPORTED_LAB_KEYS)}."
+        )
+
+    candidates = [
+        profile for lab_key, profile in profiles.items()
+        if lab_key.split(" ", 1)[0] in matched_manufacturers
+    ]
+
+    # If the vendor string also names a role ("cisco asa", "edge router"), narrow further.
+    named_roles = {
+        role for role, hints in _ROLE_HINTS.items()
+        if any(hint in tokens or hint in key for hint in hints)
+    }
+    if named_roles:
+        narrowed = [p for p in candidates if _role_of(p.lab_key) in named_roles]
+        if narrowed:
+            candidates = narrowed
+
+    if not candidates:
+        raise ValueError(
+            f"Unsupported external lab vendor '{vendor}'. "
+            f"Supported lab devices: {', '.join(SUPPORTED_LAB_KEYS)}."
+        )
+
+    return sorted(candidates, key=lambda p: SUPPORTED_LAB_KEYS.index(p.lab_key))
+
+
+def resolve_lab_profile(vendor: str) -> LabDeviceProfile:
+    """First candidate for a vendor string. Prefer ``candidate_lab_profiles`` + discovery."""
+    return candidate_lab_profiles(vendor)[0]
+
+
+def _connection_config(profile: LabDeviceProfile) -> Dict[str, Any]:
+    return {
+        "device_type": profile.netmiko_device_type,
+        "host": profile.host,
+        "port": profile.port,
+        "username": profile.username,
+        "password": profile.password,
+        "command": profile.command,
+        "conn_timeout": profile.conn_timeout,
+    }
+
+
+def _external_device_key(device_id: str) -> str:
+    return f"{EXTERNAL_DEVICE_KEY_PREFIX}{device_id}"
+
+
+def _save(payload: Dict[str, Any]) -> Dict[str, Any]:
+    client = get_redis_client()
+    client.setex(
+        _external_device_key(payload["device_id"]),
+        EXTERNAL_DEVICE_TTL_SECONDS,
+        json.dumps(payload),
+    )
+    return payload
+
+
+def register_external_device(device_id: str, device_name: str, vendor: str) -> Dict[str, Any]:
+    """Persist an operator-entered external device before discovery runs."""
+    candidates = candidate_lab_profiles(vendor)
+    primary = candidates[0]
+
+    payload = {
+        "device_id": device_id,
+        "hostname": device_name,
+        "vendor": primary.vendor,
+        "model": primary.model,
+        "device_type": primary.device_type,
+        "required_configuration": {},
+        "is_external": True,
+        "declared_vendor": vendor,
+        "lab_key": primary.lab_key,
+        "candidate_lab_keys": [p.lab_key for p in candidates],
+        "bound": False,
+        "connection_config": _connection_config(primary),
+    }
+
+    _save(payload)
+    logger.info(
+        "Registered external device '%s' with %d candidate lab device(s): %s",
+        device_id,
+        len(candidates),
+        ", ".join(payload["candidate_lab_keys"]),
+    )
+    return payload
+
+
+def get_external_device(device_id: str) -> Optional[Dict[str, Any]]:
+    try:
+        raw = get_redis_client().get(_external_device_key(device_id))
+    except Exception as err:  # Redis unavailable - treat as "not an external device"
+        logger.warning("Could not read external device '%s' from Redis: %s", device_id, err)
+        return None
+    if not raw:
+        return None
+    return json.loads(raw)
+
+
+def _connect_handler():
+    try:
+        from netmiko import ConnectHandler
+    except ImportError as err:  # pragma: no cover - dependency guard
+        raise RuntimeError(
+            "netmiko is required for external device support. Install it with: pip install netmiko"
+        ) from err
+    return ConnectHandler
+
+
+def _netmiko_params(connection: Dict[str, Any], conn_timeout: int) -> Dict[str, Any]:
+    return {
+        "device_type": connection["device_type"],
+        "host": connection["host"],
+        "port": connection.get("port", 22),
+        "username": connection["username"],
+        "password": connection["password"],
+        "conn_timeout": conn_timeout,
+    }
+
+
+def _probe(profile: LabDeviceProfile) -> Dict[str, Any]:
+    """Attempt an SSH handshake with one lab device and read back its identity."""
+    result: Dict[str, Any] = {
+        "lab_key": profile.lab_key,
+        "vendor": profile.vendor,
+        "model": profile.model,
+        "device_type": profile.device_type,
+        "host": profile.host,
+        "port": profile.port,
+        "netmiko_device_type": profile.netmiko_device_type,
+        "reachable": False,
+        "detected_hostname": None,
+        "identity": None,
+        "error": None,
+    }
+
+    try:
+        ConnectHandler = _connect_handler()
+        conn = ConnectHandler(**_netmiko_params(_connection_config(profile), DISCOVERY_TIMEOUT_SECONDS))
+    except Exception as err:
+        result["error"] = f"{type(err).__name__}: {err}"
+        logger.info("Lab device '%s' at %s is not reachable: %s", profile.lab_key, profile.host, err)
+        return result
+
+    try:
+        result["reachable"] = True
+        try:
+            result["detected_hostname"] = conn.find_prompt().strip().rstrip("#>$")
+        except Exception as err:
+            logger.debug("Could not read prompt from %s: %s", profile.host, err)
+        try:
+            identity = conn.send_command(profile.identity_command)
+            result["identity"] = "\n".join(identity.splitlines()[:6]) if identity else None
+        except Exception as err:
+            logger.debug("Identity command failed on %s: %s", profile.host, err)
+    finally:
+        try:
+            conn.disconnect()
+        except Exception:
+            pass
+
+    logger.info(
+        "Discovered nearby lab device '%s' (%s) at %s",
+        profile.lab_key,
+        result.get("detected_hostname") or "unknown hostname",
+        profile.host,
+    )
+    return result
+
+
+def discover_nearby_devices(device: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Probe every lab device the registered vendor could refer to, in parallel.
+
+    Returns one entry per candidate - reachable ones first - so the UI can show both
+    what was found and what was tried but did not answer.
+    """
+    lab_keys = device.get("candidate_lab_keys") or [device["lab_key"]]
+    profiles = _lab_profiles()
+    candidates = [profiles[key] for key in lab_keys if key in profiles]
+
+    if not candidates:
+        return []
+
+    with ThreadPoolExecutor(max_workers=len(candidates)) as pool:
+        results = list(pool.map(_probe, candidates))
+
+    results.sort(key=lambda r: (not r["reachable"], SUPPORTED_LAB_KEYS.index(r["lab_key"])))
+    return results
+
+
+def bind_lab_device(device_id: str, lab_key: str) -> Dict[str, Any]:
+    """Lock a registered external device onto one discovered lab device."""
+    device = get_external_device(device_id)
+    if not device:
+        raise LookupError(f"External device '{device_id}' is not registered (or its session expired).")
+
+    profiles = _lab_profiles()
+    if lab_key not in profiles:
+        raise ValueError(
+            f"Unknown lab device '{lab_key}'. Supported lab devices: {', '.join(SUPPORTED_LAB_KEYS)}."
+        )
+    if lab_key not in (device.get("candidate_lab_keys") or [device["lab_key"]]):
+        raise ValueError(
+            f"Lab device '{lab_key}' does not match vendor '{device.get('declared_vendor')}' "
+            f"declared for '{device_id}'."
+        )
+
+    profile = profiles[lab_key]
+    device.update(
+        {
+            "lab_key": profile.lab_key,
+            "vendor": profile.vendor,
+            "model": profile.model,
+            "device_type": profile.device_type,
+            "bound": True,
+            "connection_config": _connection_config(profile),
+        }
+    )
+    _save(device)
+    logger.info("Bound external device '%s' to lab device '%s'", device_id, lab_key)
+    return device
+
+
+def collect_external_configuration(device: Dict[str, Any]) -> RawConfiguration:
+    """Pull the live running configuration off the bound lab device over SSH."""
+    connection = device["connection_config"]
+    device_id = device["device_id"]
+
+    logger.info(
+        "Collecting configuration from external lab device '%s' at %s:%s (%s)",
+        device_id,
+        connection["host"],
+        connection.get("port", 22),
+        connection["device_type"],
+    )
+
+    ConnectHandler = _connect_handler()
+    conn = ConnectHandler(**_netmiko_params(connection, COLLECTION_TIMEOUT_SECONDS))
+    try:
+        detected_hostname = None
+        try:
+            detected_hostname = conn.find_prompt().strip().rstrip("#>$")
+        except Exception:
+            pass
+        config_text = conn.send_command(connection["command"], read_timeout=COLLECTION_TIMEOUT_SECONDS * 6)
+    finally:
+        try:
+            conn.disconnect()
+        except Exception:
+            pass
+
+    if not config_text or not config_text.strip():
+        raise RuntimeError(
+            f"Empty configuration returned by '{connection['command']}' "
+            f"on lab device at {connection['host']}."
+        )
+
+    return RawConfiguration(
+        device_id=device_id,
+        vendor=device["vendor"],
+        raw_text=config_text,
+        metadata={
+            "hostname": detected_hostname or device.get("hostname", device_id),
+            "model": device.get("model", ""),
+            "collection_method": "NETMIKO_SSH",
+            "lab_key": device.get("lab_key"),
+            "lab_host": connection["host"],
+            "lab_device_type": connection["device_type"],
+            "command": connection["command"],
+            "status": "SUCCESS",
+        },
+    )
+
+
+class ExternalDeviceRecord:
+    """Duck-typed stand-in for the ``Device`` ORM model.
+
+    The audit routes only read attributes off the device, so an external device can flow
+    through the exact same normalize / compliance / report code path as a stored one.
+    """
+
+    def __init__(self, data: Dict[str, Any]):
+        self.device_id = data["device_id"]
+        self.hostname = data.get("hostname", data["device_id"])
+        self.vendor = data.get("vendor", "")
+        self.model = data.get("model", "")
+        self.device_type = data.get("device_type", "")
+        self.required_configuration = data.get("required_configuration") or {}
+        self.is_external = True
+        self.lab_key = data.get("lab_key")
+
+
+def external_device_as_model(device: Dict[str, Any]) -> ExternalDeviceRecord:
+    """Return a ``Device``-like object for routes that expect ORM attributes."""
+    return ExternalDeviceRecord(device)

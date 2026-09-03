@@ -8,3 +8,4 @@ pytest
 httpx
 anthropic
 fpdf2
+netmiko

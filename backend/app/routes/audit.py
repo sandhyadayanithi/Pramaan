@@ -1,6 +1,9 @@
 import logging
-from typing import List, Dict, Any
+from io import BytesIO
+from typing import List, Dict, Any, Optional, Union
+
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -11,12 +14,67 @@ from app.schemas.audit import (
     NormalizedControl,
     AuditFindingOutput,
 )
-from app.services import claude_service, matching_service
+from app.schemas.compliance import ComplianceRequest, ComplianceResult
+from app.schemas.report import ReportRequest
+from app.services import claude_service, compliance_service, matching_service, pdf_service
+from app.services.external_device_service import (
+    ExternalDeviceRecord,
+    external_device_as_model,
+    get_external_device,
+)
 from app.services.redis_service import get_session_configuration
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["audit"])
+
+# Devices registered in PostgreSQL and externally discovered lab devices expose the same
+# attributes, so the whole audit pipeline below is shared between both workflows.
+AuditableDevice = Union[Device, ExternalDeviceRecord]
+
+# Mock devices kept available so the pipeline can be exercised without a seeded database.
+MOCK_VENDOR_MAP = {
+    "R-CORE-01": ("Cisco IOS-XE", "Cisco Router", "Router"),
+    "FW-PROD-02": ("Fortinet FortiOS", "FortiGate Firewall", "Firewall"),
+    "SW-DIST-04": ("Juniper Junos", "Juniper Switch", "Switch"),
+}
+
+
+def resolve_device(device_id: str, db: Session, allow_mock: bool = True) -> AuditableDevice:
+    """Resolve a device id to an auditable device.
+
+    External devices registered through the "Configure external device" flow live in
+    Redis rather than PostgreSQL, so they are checked first; everything after this point
+    treats both kinds identically.
+    """
+    external_device = get_external_device(device_id)
+    if external_device:
+        return external_device_as_model(external_device)
+
+    try:
+        device = db.query(Device).filter(Device.device_id == device_id).first()
+    except Exception as err:
+        logger.warning(f"Database query failed: {err}")
+        device = None
+
+    if device:
+        return device
+
+    if allow_mock and device_id in MOCK_VENDOR_MAP:
+        vendor, name, dev_type = MOCK_VENDOR_MAP[device_id]
+        return Device(
+            device_id=device_id,
+            hostname=device_id,
+            vendor=vendor,
+            model=name,
+            device_type=dev_type,
+            required_configuration={},
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Device '{device_id}' not found in database.",
+    )
 
 
 def generate_compliance_findings(
@@ -148,34 +206,8 @@ def normalize_configuration(
 ):
     logger.info(f"Normalizing configuration for device '{device_id}' (Session: {request.session_id})")
 
-    # 1. Validate device exists
-    device = None
-    try:
-        device = db.query(Device).filter(Device.device_id == device_id).first()
-    except Exception as err:
-        logger.warning(f"Database query failed: {err}")
-
-    if not device:
-        mock_vendor_map = {
-            "R-CORE-01": ("Cisco IOS-XE", "Cisco Router", "Router"),
-            "FW-PROD-02": ("Fortinet FortiOS", "FortiGate Firewall", "Firewall"),
-            "SW-DIST-04": ("Juniper Junos", "Juniper Switch", "Switch"),
-        }
-        if device_id in mock_vendor_map:
-            vendor, name, dev_type = mock_vendor_map[device_id]
-            device = Device(
-                device_id=device_id,
-                hostname=device_id,
-                vendor=vendor,
-                model=name,
-                device_type=dev_type,
-                required_configuration={},
-            )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Device '{device_id}' not found in database.",
-            )
+    # 1. Validate device exists (PostgreSQL device, or externally discovered lab device)
+    device = resolve_device(device_id, db)
 
     # 2. Retrieve actual configuration text from Redis via session_id or fallback
     actual_config_text = ""
@@ -227,7 +259,7 @@ def normalize_configuration(
             )
 
     # 6. Compare actual normalized configuration against required configuration to produce findings
-    findings = generate_compliance_findings(device, normalized_controls, request.actual_configuration)
+    findings = generate_compliance_findings(device, normalized_controls, actual_config_text)
 
     return NormalizeResponse(
         device_id=device_id,
@@ -238,12 +270,10 @@ def normalize_configuration(
 
 @router.post("/audit/{device_id}/compliance", response_model=ComplianceResult)
 def run_compliance(device_id: str, request: ComplianceRequest, db: Session = Depends(get_db)):
-    device = db.query(Device).filter(Device.device_id == device_id).first()
-    if not device:
-        raise HTTPException(status_code=404, detail="Device not found")
-        
+    device = resolve_device(device_id, db)
+
     required_config = device.required_configuration or {}
-    
+
     return compliance_service.evaluate_compliance(
         device_id=device_id,
         required_config=required_config,
@@ -252,10 +282,8 @@ def run_compliance(device_id: str, request: ComplianceRequest, db: Session = Dep
 
 @router.post("/audit/{device_id}/report")
 def generate_report(device_id: str, request: ReportRequest, db: Session = Depends(get_db)):
-    device = db.query(Device).filter(Device.device_id == device_id).first()
-    if not device:
-        raise HTTPException(status_code=404, detail="Device not found")
-        
+    device = resolve_device(device_id, db)
+
     # Check if any decision was 'reject' -> INCOMPATIBLE
     for finding_id, decision in request.decisions.items():
         if decision.lower() == 'reject':

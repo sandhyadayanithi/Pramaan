@@ -16,6 +16,8 @@ interface FindingCardProps {
 
 export function FindingCard({
   finding,
+  index,
+  totalFindings,
   isActive,
   isProcessing,
   decision,

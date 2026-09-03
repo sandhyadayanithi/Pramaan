@@ -1,15 +1,59 @@
-import type { CreateDeviceInput, DeviceCreated } from '@/types';
+import type {
+  CreateDeviceInput,
+  DeviceCreated,
+  DeviceDetail,
+  DiscoveryResponse,
+} from '@/types';
 
-export async function createDevice(input: CreateDeviceInput): Promise<DeviceCreated> {
-  const response = await fetch('/api/devices', {
-    method: 'POST',
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:8000';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
+    ...init,
   });
 
   if (!response.ok) {
-    throw new Error('Unable to configure device');
+    let detail = `Request to ${path} failed (${response.status}).`;
+    try {
+      const body = await response.json();
+      if (body?.detail) detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);
+    } catch {
+      // Non-JSON error body - keep the generic message.
+    }
+    throw new Error(detail);
   }
 
-  return response.json() as Promise<DeviceCreated>;
+  return response.json() as Promise<T>;
+}
+
+export function createDevice(input: CreateDeviceInput): Promise<DeviceCreated> {
+  return request<DeviceCreated>('/api/devices', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+/** Re-scan for the simulated lab device matching a registered external device. */
+export function discoverNearbyDevices(deviceId: string): Promise<DiscoveryResponse> {
+  return request<DiscoveryResponse>(`/api/devices/${encodeURIComponent(deviceId)}/discover`, {
+    method: 'POST',
+  });
+}
+
+/** Lock an external device onto one of the devices that answered the scan. */
+export function bindLabDevice(deviceId: string, labKey: string): Promise<DeviceDetail> {
+  return request<DeviceDetail>(`/api/devices/${encodeURIComponent(deviceId)}/bind`, {
+    method: 'POST',
+    body: JSON.stringify({ lab_key: labKey }),
+  });
+}
+
+export function getDevice(deviceId: string): Promise<DeviceDetail> {
+  return request<DeviceDetail>(`/api/devices/${encodeURIComponent(deviceId)}`);
+}
+
+export function listDevices(): Promise<DeviceDetail[]> {
+  return request<DeviceDetail[]>('/api/devices');
 }

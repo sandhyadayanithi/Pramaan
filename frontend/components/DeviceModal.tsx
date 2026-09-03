@@ -1,6 +1,16 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Loader2, X } from 'lucide-react';
-import { createDevice } from '@/lib/api';
+import { useRouter } from 'next/navigation';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  RadioTower,
+  RefreshCw,
+  Router,
+  X,
+} from 'lucide-react';
+import { bindLabDevice, createDevice, discoverNearbyDevices, getDevice } from '@/lib/api';
+import type { DiscoveredLabDevice } from '@/types';
 
 type SelectedDevice = { name: string; vendor: string };
 
@@ -14,26 +24,48 @@ type DeviceModalProps = {
 
 type FormValues = { deviceId: string; deviceName: string; vendor: string };
 
+/** 'form' collects the device details, 'discovery' shows what was found nearby. */
+type Stage = 'form' | 'discovery';
+
+const EXTERNAL_MARKER = 'External device';
+
 export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: DeviceModalProps) {
+  const router = useRouter();
   const [values, setValues] = useState<FormValues>({ deviceId: '', deviceName: '', vendor: '' });
   const [errors, setErrors] = useState<Partial<FormValues>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const [stage, setStage] = useState<Stage>('form');
+  const [discovered, setDiscovered] = useState<DiscoveredLabDevice[]>([]);
+  const [discoveryMessage, setDiscoveryMessage] = useState('');
+  const [selectedLabKey, setSelectedLabKey] = useState<string | null>(null);
+  const [isScanning, setIsScanning] = useState(false);
+  const [isContinuing, setIsContinuing] = useState(false);
+  const [stageError, setStageError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setValues({ deviceId: '', deviceName: '', vendor: standardDevice?.vendor ?? '' });
       setErrors({});
+      setStage('form');
+      setDiscovered([]);
+      setDiscoveryMessage('');
+      setSelectedLabKey(null);
+      setStageError(null);
     }
   }, [open, standardDevice]);
 
   if (!open) return null;
+
+  const isExternal = mode === 'external';
+  const reachable = discovered.filter((device) => device.reachable);
 
   const updateValue = (key: keyof FormValues, value: string) => {
     setValues((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: undefined }));
   };
 
-  const submit = (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextErrors: Partial<FormValues> = {};
     if (!values.deviceId.trim()) nextErrors.deviceId = 'Device ID is required.';
@@ -45,20 +77,68 @@ export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: 
     }
 
     setIsSubmitting(true);
-    createDevice({
+    setStageError(null);
+    try {
+      const response = await createDevice({
         device_id: values.deviceId.trim(),
         device_name: values.deviceName.trim(),
         vendor: values.vendor.trim(),
-        standard_device: standardDevice?.name ?? 'External device',
-      })
-      .then((response) => {
-        onSuccess(response.device_id);
+        standard_device: standardDevice?.name ?? EXTERNAL_MARKER,
+      });
+
+      onSuccess(response.device_id);
+
+      if (!isExternal) {
         onClose();
-      })
-      .catch(() => {
-        setErrors({ deviceId: 'We could not register this device. Please try again.' });
-      })
-      .finally(() => setIsSubmitting(false));
+        return;
+      }
+
+      // External devices continue into discovery: the app reaches out over SSH and
+      // reports which simulated network device is actually nearby.
+      setDiscovered(response.discovered_devices ?? []);
+      setDiscoveryMessage(response.message);
+      setSelectedLabKey(response.bound_lab_key ?? null);
+      setStage('discovery');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'We could not register this device.';
+      if (isExternal && stage === 'discovery') setStageError(message);
+      else setErrors({ deviceId: message });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const rescan = async () => {
+    setIsScanning(true);
+    setStageError(null);
+    try {
+      const response = await discoverNearbyDevices(values.deviceId.trim());
+      setDiscovered(response.discovered_devices);
+      setDiscoveryMessage(response.message);
+      setSelectedLabKey(response.bound_lab_key ?? null);
+    } catch (error) {
+      setStageError(error instanceof Error ? error.message : 'Scan failed.');
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const continueToAudit = async () => {
+    if (!selectedLabKey) return;
+    setIsContinuing(true);
+    setStageError(null);
+    try {
+      const deviceId = values.deviceId.trim();
+      await bindLabDevice(deviceId, selectedLabKey);
+      const fullDevice = await getDevice(deviceId);
+      sessionStorage.setItem('selectedDevice', JSON.stringify(fullDevice));
+      onClose();
+      router.push('/chat');
+    } catch (error) {
+      setStageError(error instanceof Error ? error.message : 'Could not open the audit workflow.');
+    } finally {
+      setIsContinuing(false);
+    }
   };
 
   return (
@@ -66,24 +146,80 @@ export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: 
       <div role="dialog" aria-modal="true" aria-labelledby="device-modal-title" className="w-full max-w-[510px] overflow-hidden rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] shadow-[0_30px_90px_hsl(184_44%_14%/.28)]">
         <div className="flex items-start justify-between border-b border-[hsl(var(--border))] px-6 py-5 sm:px-8">
           <div>
-            <div className="eyebrow mb-2 text-[hsl(var(--muted-foreground))]">device registry / intake</div>
-            <h2 id="device-modal-title" className="font-display text-2xl font-bold tracking-[-.04em] text-[hsl(var(--primary))]">{mode === 'external' ? 'Configure external device' : 'Add a device'}</h2>
-            <p className="mt-1.5 text-[13px] text-[hsl(var(--muted-foreground))]">{mode === 'external' ? 'Add the details for the network device you want to connect.' : 'Register the endpoint that Pramaan should understand first.'}</p>
+            <div className="eyebrow mb-2 text-[hsl(var(--muted-foreground))]">{stage === 'discovery' ? 'device registry / discovery' : 'device registry / intake'}</div>
+            <h2 id="device-modal-title" className="font-display text-2xl font-bold tracking-[-.04em] text-[hsl(var(--primary))]">{stage === 'discovery' ? 'Nearby devices' : isExternal ? 'Configure external device' : 'Add a device'}</h2>
+            <p className="mt-1.5 text-[13px] text-[hsl(var(--muted-foreground))]">{stage === 'discovery' ? 'Pramaan scanned for the network device matching these details.' : isExternal ? 'Add the details for the network device you want to connect.' : 'Register the endpoint that Pramaan should understand first.'}</p>
           </div>
           <button type="button" onClick={onClose} className="grid size-8 place-items-center rounded-full text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--primary))]" aria-label="Close dialog" data-testid="button-close-device-modal"><X size={17} /></button>
         </div>
-        <form onSubmit={submit} className="space-y-5 px-6 py-6 sm:px-8">
-          <Field label="Device ID" hint="A unique identifier in your inventory" value={values.deviceId} error={errors.deviceId} onChange={(value) => updateValue('deviceId', value)} testId="input-device-id" placeholder="e.g. edge-sfo-042" />
-          <Field label="Device Name" hint="A recognizable name for your team" value={values.deviceName} error={errors.deviceName} onChange={(value) => updateValue('deviceName', value)} testId="input-device-name" placeholder="e.g. SFO edge router" />
-          <Field label="Vendor" hint="The manufacturer of this device" value={values.vendor} error={errors.vendor} onChange={(value) => updateValue('vendor', value)} testId="input-device-vendor" placeholder="e.g. Cisco" />
-          {errors.deviceId?.includes('could not') && <div className="flex items-start gap-2 rounded-[10px] border border-[hsl(var(--destructive)/.24)] bg-[hsl(var(--destructive)/.07)] px-3 py-2.5 text-[12px] text-[hsl(var(--destructive))]" data-testid="status-device-error"><AlertCircle size={15} className="mt-0.5 shrink-0" /> We could not register this device. Please check the details and try again.</div>}
-          <div className="flex flex-col-reverse gap-3 border-t border-[hsl(var(--border))] pt-5 sm:flex-row sm:justify-end">
-            <button type="button" onClick={onClose} className="rounded-full px-5 py-3 text-[13px] font-bold text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--primary))]" data-testid="button-cancel-device">Cancel</button>
-            <button type="submit" disabled={isSubmitting} className="inline-flex items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary))] px-5 py-3 text-[13px] font-bold text-[hsl(var(--primary-foreground))] transition-all hover:bg-[hsl(184_44%_20%)] disabled:cursor-not-allowed disabled:opacity-55" data-testid="button-add-device">
-              {isSubmitting ? <><Loader2 size={15} className="animate-spin" /> Adding device</> : <><CheckCircle2 size={15} /> Add Device</>}
-            </button>
+
+        {stage === 'form' ? (
+          <form onSubmit={submit} className="space-y-5 px-6 py-6 sm:px-8">
+            <Field label="Device ID" hint="A unique identifier in your inventory" value={values.deviceId} error={errors.deviceId} onChange={(value) => updateValue('deviceId', value)} testId="input-device-id" placeholder="e.g. edge-sfo-042" />
+            <Field label="Device Name" hint="A recognizable name for your team" value={values.deviceName} error={errors.deviceName} onChange={(value) => updateValue('deviceName', value)} testId="input-device-name" placeholder="e.g. SFO edge router" />
+            <Field label="Vendor" hint="The manufacturer of this device" value={values.vendor} error={errors.vendor} onChange={(value) => updateValue('vendor', value)} testId="input-device-vendor" placeholder="e.g. Cisco" />
+            {isExternal && <p className="text-[11px] leading-4 text-[hsl(var(--muted-foreground))]">Supported lab devices: Cisco router, Cisco switch, Cisco ASA firewall, Fortinet FortiGate firewall. After you add the device, Pramaan connects over SSH and pulls its live configuration.</p>}
+            {errors.deviceId && <div className="flex items-start gap-2 rounded-[10px] border border-[hsl(var(--destructive)/.24)] bg-[hsl(var(--destructive)/.07)] px-3 py-2.5 text-[12px] text-[hsl(var(--destructive))]" data-testid="status-device-error"><AlertCircle size={15} className="mt-0.5 shrink-0" /> {errors.deviceId}</div>}
+            <div className="flex flex-col-reverse gap-3 border-t border-[hsl(var(--border))] pt-5 sm:flex-row sm:justify-end">
+              <button type="button" onClick={onClose} className="rounded-full px-5 py-3 text-[13px] font-bold text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--primary))]" data-testid="button-cancel-device">Cancel</button>
+              <button type="submit" disabled={isSubmitting} className="inline-flex items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary))] px-5 py-3 text-[13px] font-bold text-[hsl(var(--primary-foreground))] transition-all hover:bg-[hsl(184_44%_20%)] disabled:cursor-not-allowed disabled:opacity-55" data-testid="button-add-device">
+                {isSubmitting ? <><Loader2 size={15} className="animate-spin" /> {isExternal ? 'Scanning for device' : 'Adding device'}</> : <><CheckCircle2 size={15} /> Add Device</>}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="space-y-4 px-6 py-6 sm:px-8" data-testid="panel-device-discovery">
+            <div className={`flex items-start gap-2 rounded-[10px] px-3.5 py-3 text-[12px] leading-5 ${reachable.length > 0 ? 'bg-[hsl(var(--accent)/.2)] text-[hsl(var(--primary))]' : 'border border-[hsl(var(--destructive)/.24)] bg-[hsl(var(--destructive)/.07)] text-[hsl(var(--destructive))]'}`} data-testid="status-discovery-message">
+              {reachable.length > 0 ? <RadioTower size={15} className="mt-0.5 shrink-0" /> : <AlertCircle size={15} className="mt-0.5 shrink-0" />}
+              <span>{discoveryMessage}</span>
+            </div>
+
+            <div className="space-y-2.5 max-h-[280px] overflow-y-auto">
+              {discovered.map((candidate) => {
+                const isSelected = selectedLabKey === candidate.lab_key;
+                return (
+                  <button
+                    type="button"
+                    key={candidate.lab_key}
+                    disabled={!candidate.reachable}
+                    onClick={() => setSelectedLabKey(candidate.lab_key)}
+                    className={`w-full rounded-[12px] border px-3.5 py-3 text-left transition-colors ${isSelected ? 'border-[hsl(var(--primary))] bg-[hsl(var(--accent)/.16)]' : 'border-[hsl(var(--border))] bg-[hsl(var(--background))]'} ${candidate.reachable ? 'cursor-pointer hover:border-[hsl(var(--primary)/.5)]' : 'cursor-not-allowed opacity-55'}`}
+                    data-testid={`option-lab-${candidate.lab_key.replace(/\s+/g, '-')}`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-[8px] bg-[hsl(var(--accent))] text-[hsl(var(--primary))]"><Router size={14} /></span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13px] font-bold text-[hsl(var(--primary))]">{candidate.model}</span>
+                          <span className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider ${candidate.reachable ? 'bg-[hsl(var(--accent))] text-[hsl(var(--primary))]' : 'bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]'}`}>
+                            {candidate.reachable ? 'reachable' : 'no response'}
+                          </span>
+                        </div>
+                        <div className="mt-1 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
+                          {candidate.host}:{candidate.port} · {candidate.netmiko_device_type}
+                          {candidate.detected_hostname ? ` · ${candidate.detected_hostname}` : ''}
+                        </div>
+                        {candidate.reachable && candidate.identity && <div className="mt-1.5 truncate font-mono text-[10px] text-[hsl(var(--muted-foreground))]">{candidate.identity.split('\n')[0]}</div>}
+                        {!candidate.reachable && candidate.error && <div className="mt-1.5 truncate text-[10px] text-[hsl(var(--muted-foreground))]">{candidate.error}</div>}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {stageError && <div className="flex items-start gap-2 rounded-[10px] border border-[hsl(var(--destructive)/.24)] bg-[hsl(var(--destructive)/.07)] px-3 py-2.5 text-[12px] text-[hsl(var(--destructive))]" data-testid="status-discovery-error"><AlertCircle size={15} className="mt-0.5 shrink-0" /> {stageError}</div>}
+
+            <div className="flex flex-col-reverse gap-3 border-t border-[hsl(var(--border))] pt-5 sm:flex-row sm:justify-end">
+              <button type="button" onClick={rescan} disabled={isScanning || isContinuing} className="inline-flex items-center justify-center gap-2 rounded-full px-5 py-3 text-[13px] font-bold text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--primary))] disabled:cursor-not-allowed disabled:opacity-55" data-testid="button-rescan-devices">
+                {isScanning ? <><Loader2 size={15} className="animate-spin" /> Scanning</> : <><RefreshCw size={15} /> Scan again</>}
+              </button>
+              <button type="button" onClick={continueToAudit} disabled={!selectedLabKey || isScanning || isContinuing} className="inline-flex items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary))] px-5 py-3 text-[13px] font-bold text-[hsl(var(--primary-foreground))] transition-all hover:bg-[hsl(184_44%_20%)] disabled:cursor-not-allowed disabled:opacity-55" data-testid="button-continue-audit">
+                {isContinuing ? <><Loader2 size={15} className="animate-spin" /> Opening audit</> : <><CheckCircle2 size={15} /> Continue to audit</>}
+              </button>
+            </div>
           </div>
-        </form>
+        )}
       </div>
     </div>
   );
