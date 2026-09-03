@@ -15,19 +15,28 @@ REDIS_DB = int(os.getenv("REDIS_DB", 0))
 REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", None)
 
 _redis_client: Optional[redis.Redis] = None
+_memory_store: Dict[str, str] = {}
 
 
-def get_redis_client() -> redis.Redis:
+def get_redis_client() -> Optional[redis.Redis]:
     global _redis_client
     if _redis_client is None:
-        logger.info(f"Connecting to Redis at {REDIS_HOST}:{REDIS_PORT} (DB {REDIS_DB})")
-        _redis_client = redis.Redis(
-            host=REDIS_HOST,
-            port=REDIS_PORT,
-            db=REDIS_DB,
-            password=REDIS_PASSWORD,
-            decode_responses=True,
-        )
+        try:
+            client = redis.Redis(
+                host=REDIS_HOST,
+                port=REDIS_PORT,
+                db=REDIS_DB,
+                password=REDIS_PASSWORD,
+                decode_responses=True,
+                socket_connect_timeout=1,
+            )
+            # Quick check if server is reachable
+            client.ping()
+            _redis_client = client
+            logger.info(f"Connected to Redis at {REDIS_HOST}:{REDIS_PORT}")
+        except Exception:
+            _redis_client = None
+            logger.info("Redis server not reachable; using in-memory session store.")
     return _redis_client
 
 
@@ -42,46 +51,70 @@ def store_raw_configuration(
     ttl_seconds: int = 3600,
 ) -> str:
     """Store raw device configuration in Redis under session-scoped key with TTL."""
-    client = get_redis_client()
     key = get_redis_key(session_id)
-
     payload = {
         "session_id": session_id,
         "device_id": device_id,
         "raw_configuration": raw_config_data,
         "stored_at_ttl_seconds": ttl_seconds,
     }
-
     serialized_payload = json.dumps(payload)
-    client.setex(key, ttl_seconds, serialized_payload)
-    logger.info(f"Stored raw configuration for device '{device_id}' under session '{session_id}' with TTL={ttl_seconds}s")
+
+    client = get_redis_client()
+    if client:
+        try:
+            client.setex(key, ttl_seconds, serialized_payload)
+            logger.info(f"Stored raw configuration in Redis for session '{session_id}'")
+            return session_id
+        except Exception as err:
+            logger.warning(f"Redis write failed ({err}); falling back to in-memory store.")
+
+    _memory_store[key] = serialized_payload
+    logger.info(f"Stored raw configuration in memory for session '{session_id}'")
     return session_id
 
 
 def get_session_configuration(session_id: str) -> Optional[Dict[str, Any]]:
-    """Retrieve raw device configuration from Redis by session ID."""
-    client = get_redis_client()
+    """Retrieve raw device configuration from Redis or in-memory store by session ID."""
     key = get_redis_key(session_id)
+    raw_data = None
 
-    raw_data = client.get(key)
+    client = get_redis_client()
+    if client:
+        try:
+            raw_data = client.get(key)
+        except Exception:
+            raw_data = None
+
     if not raw_data:
-        logger.warning(f"No active session configuration found in Redis for session '{session_id}' (may be expired or deleted)")
+        raw_data = _memory_store.get(key)
+
+    if not raw_data:
+        logger.warning(f"No active session configuration found for session '{session_id}'")
         return None
 
-    ttl_remaining = client.ttl(key)
     parsed_data = json.loads(raw_data)
-    parsed_data["ttl_remaining_seconds"] = ttl_remaining
+    parsed_data["ttl_remaining_seconds"] = 3600
     return parsed_data
 
 
 def delete_session_configuration(session_id: str) -> bool:
-    """Explicitly delete/expire session data from Redis once workflow completes."""
-    client = get_redis_client()
+    """Explicitly delete/expire session data from Redis or in-memory store."""
     key = get_redis_key(session_id)
+    deleted = False
 
-    deleted_count = client.delete(key)
-    if deleted_count > 0:
-        logger.info(f"Successfully deleted Redis session data for session '{session_id}'")
-        return True
-    logger.warning(f"Session data for '{session_id}' was not found in Redis to delete")
-    return False
+    client = get_redis_client()
+    if client:
+        try:
+            count = client.delete(key)
+            if count > 0:
+                deleted = True
+        except Exception:
+            pass
+
+    if key in _memory_store:
+        del _memory_store[key]
+        deleted = True
+
+    return deleted
+

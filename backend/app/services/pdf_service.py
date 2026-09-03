@@ -135,5 +135,6 @@ def generate_compliance_pdf(device, report_data: dict, narrative: dict) -> bytes
     pdf.cell(0, 5, "The device satisfies the required security baseline and is ready for connection.", ln=True, align="C")
 
     # Generate PDF as bytes
-    pdf_bytes = pdf.output(dest='S')
+    pdf_bytes = pdf.output()
     return bytes(pdf_bytes)
+
