@@ -1,8 +1,20 @@
+/** Where to reach an external device, when the operator gives the address directly. */
+export type ExternalConnection = {
+  host: string;
+  port?: number;
+  username?: string;
+  password?: string;
+  netmiko_device_type?: string;
+  command?: string;
+};
+
 export type CreateDeviceInput = {
   device_id: string;
   device_name: string;
   vendor: string;
   standard_device: string;
+  /** External devices only: skips the built-in lab addresses and connects here. */
+  connection?: ExternalConnection;
 };
 
 /** One simulated lab device probed while scanning for hardware near the app. */

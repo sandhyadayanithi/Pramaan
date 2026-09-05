@@ -378,3 +378,160 @@ def test_standard_device_workflow_is_unchanged():
     normalized = client.post("/api/audit/R-CORE-01/normalize", json={"session_id": session_id})
     assert normalized.status_code == 200
     assert normalized.json()["findings"]
+
+
+# --------------------------------------------------------------------------- direct connection
+
+
+TUNNELLED_HOST = "127.0.0.1"
+TUNNELLED_PORT = 2201
+
+
+@pytest.mark.parametrize(
+    "vendor,netmiko_type,command",
+    [
+        ("Cisco IOS-XE", "cisco_ios", "show running-config"),
+        ("Cisco ASA", "cisco_asa", "show running-config"),
+        ("FortiGate", "fortinet", "show full-configuration"),
+        ("Juniper Junos", "juniper_junos", "show configuration"),
+        # A vendor with no built-in lab still gets a usable default driver.
+        ("Something else", "cisco_ios", "show running-config"),
+    ],
+)
+def test_direct_vendor_defaults(vendor, netmiko_type, command):
+    profile = eds.direct_lab_profile(vendor, {"host": TUNNELLED_HOST})
+    assert profile.netmiko_device_type == netmiko_type
+    assert profile.command == command
+    assert profile.lab_key == eds.DIRECT_LAB_KEY
+
+
+def test_direct_connection_requires_a_host():
+    with pytest.raises(ValueError, match="host or IP address is required"):
+        eds.direct_lab_profile("Cisco", {"host": "  "})
+
+
+def _register_direct(device_id, vendor="Cisco switch", host=TUNNELLED_HOST, port=TUNNELLED_PORT):
+    return client.post(
+        "/api/devices",
+        json={
+            "device_id": device_id,
+            "device_name": "Nearby simulated switch",
+            "vendor": vendor,
+            "standard_device": "External device",
+            "connection": {"host": host, "port": port, "username": "admin", "password": "PramaanTest123"},
+        },
+    )
+
+
+def test_direct_connection_only_probes_the_supplied_address():
+    """An operator-supplied address replaces the built-in lab addresses entirely."""
+    handler = make_connect_handler({TUNNELLED_HOST: SWITCH_NODE})
+    with patch.object(eds, "_connect_handler", return_value=handler):
+        body = _register_direct("EXT-DIRECT").json()
+
+    assert body["is_external"] is True
+    # Exactly one candidate - not the three Cisco lab addresses.
+    assert [d["lab_key"] for d in body["discovered_devices"]] == [eds.DIRECT_LAB_KEY]
+    found = body["discovered_devices"][0]
+    assert (found["host"], found["port"]) == (TUNNELLED_HOST, TUNNELLED_PORT)
+    assert found["reachable"] is True
+    assert found["detected_hostname"] == "LAB-SW-01"
+    assert body["bound_lab_key"] == eds.DIRECT_LAB_KEY
+
+
+def test_direct_connection_collects_the_live_configuration():
+    handler = make_connect_handler({TUNNELLED_HOST: SWITCH_NODE})
+    with patch.object(eds, "_connect_handler", return_value=handler):
+        _register_direct("EXT-DIRECT-2")
+        collect = client.post("/api/devices/EXT-DIRECT-2/collect-config")
+
+    assert collect.status_code == 200, collect.text
+    stored = client.get(f"/api/devices/session/{collect.json()['session_id']}").json()
+    raw = stored["raw_configuration"]
+    assert raw["raw_text"] == CISCO_SWITCH_CONFIG
+    assert raw["metadata"]["collection_method"] == "NETMIKO_SSH"
+    assert raw["metadata"]["lab_host"] == TUNNELLED_HOST
+
+
+def test_direct_connection_rescan_and_bind_survive_across_requests():
+    """The hand-entered profile is not in the built-in table, so it travels with the device."""
+    handler = make_connect_handler({TUNNELLED_HOST: SWITCH_NODE})
+    with patch.object(eds, "_connect_handler", return_value=handler):
+        _register_direct("EXT-DIRECT-3")
+        rescan = client.post("/api/devices/EXT-DIRECT-3/discover").json()
+        assert rescan["success"] is True
+
+        bound = client.post("/api/devices/EXT-DIRECT-3/bind", json={"lab_key": eds.DIRECT_LAB_KEY})
+        assert bound.status_code == 200, bound.text
+        assert bound.json()["lab_key"] == eds.DIRECT_LAB_KEY
+
+
+def test_direct_connection_accepts_a_vendor_with_no_built_in_lab():
+    handler = make_connect_handler({TUNNELLED_HOST: SWITCH_NODE})
+    with patch.object(eds, "_connect_handler", return_value=handler):
+        created = _register_direct("EXT-DIRECT-4", vendor="Juniper")
+    assert created.status_code == 201, created.text
+    assert created.json()["bound_lab_key"] == eds.DIRECT_LAB_KEY
+
+
+def test_external_workflow_runs_with_redis_down():
+    """Neither PostgreSQL nor Redis may be required by the external device workflow."""
+    handler = make_connect_handler({TUNNELLED_HOST: SWITCH_NODE})
+    with patch("app.services.external_device_service.get_redis_client", return_value=None), \
+         patch("app.services.redis_service.get_redis_client", return_value=None), \
+         patch.object(eds, "_connect_handler", return_value=handler):
+        created = _register_direct("EXT-NOREDIS")
+        assert created.status_code == 201, created.text
+        assert created.json()["bound_lab_key"] == eds.DIRECT_LAB_KEY
+
+        detail = client.get("/api/devices/EXT-NOREDIS").json()
+        assert detail["is_external"] is True
+
+        collect = client.post("/api/devices/EXT-NOREDIS/collect-config")
+        assert collect.status_code == 200, collect.text
+        session_id = collect.json()["session_id"]
+
+        stored = client.get(f"/api/devices/session/{session_id}").json()
+        assert stored["raw_configuration"]["raw_text"] == CISCO_SWITCH_CONFIG
+
+
+# --------------------------------------------------------------------------- database outage
+
+
+class BrokenSession:
+    """A DB session whose queries fail, standing in for an unreachable PostgreSQL."""
+
+    def query(self, *args, **kwargs):
+        raise RuntimeError("could not connect to server: Connection refused")
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def postgres_down():
+    def broken_db():
+        yield BrokenSession()
+
+    app.dependency_overrides[get_db] = broken_db
+    try:
+        yield
+    finally:
+        app.dependency_overrides[get_db] = override_get_db
+
+
+def test_device_list_falls_back_to_the_catalog_when_postgres_is_down(postgres_down):
+    """The landing page must still load - previously this returned 500 Failed to fetch."""
+    response = client.get("/api/devices")
+    assert response.status_code == 200, response.text
+    assert {d["device_id"] for d in response.json()} == {"R-CORE-01", "FW-PROD-02", "SW-DIST-04"}
+
+
+def test_external_device_is_readable_while_postgres_is_down(postgres_down):
+    handler = make_connect_handler({TUNNELLED_HOST: SWITCH_NODE})
+    with patch.object(eds, "_connect_handler", return_value=handler):
+        _register_direct("EXT-NODB")
+        collect = client.post("/api/devices/EXT-NODB/collect-config")
+
+    assert client.get("/api/devices/EXT-NODB").json()["is_external"] is True
+    assert collect.status_code == 200, collect.text

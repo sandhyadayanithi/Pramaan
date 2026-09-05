@@ -5,6 +5,12 @@ vendor collectors in ``app.services.collectors``. External devices are registere
 user at runtime, discovered on the network, and their configuration is pulled live over
 SSH with netmiko. Everything downstream of collection (normalization, matching,
 accept/reject, PDF) is shared with the standard workflow.
+
+Nothing in this module touches PostgreSQL: external devices are held in Redis when it is
+available and in a process-local store otherwise, so the external workflow runs with no
+database at all. The device itself is reached directly over the network - either at one
+of the ``EXTERNAL_LAB_*`` lab addresses or at an address the operator supplies (a LAN IP,
+or ``127.0.0.1:<port>`` when the simulated device is reached through an SSH tunnel).
 """
 
 import json
@@ -116,6 +122,76 @@ def _lab_profiles() -> Dict[str, LabDeviceProfile]:
 
 SUPPORTED_LAB_KEYS = ["cisco router", "cisco switch", "cisco firewall", "fortinet firewall"]
 
+# Lab key used when the operator supplies the address of the device directly instead of
+# relying on the built-in lab addresses.
+DIRECT_LAB_KEY = "direct"
+
+# vendor keyword -> (netmiko device_type, running-config command, identity command)
+_DIRECT_VENDOR_MAP = (
+    ("asa", ("cisco_asa", "show running-config", "show version")),
+    ("nx-os", ("cisco_nxos", "show running-config", "show version")),
+    ("nxos", ("cisco_nxos", "show running-config", "show version")),
+    ("ios", ("cisco_ios", "show running-config", "show version")),
+    ("cisco", ("cisco_ios", "show running-config", "show version")),
+    ("forti", ("fortinet", "show full-configuration", "get system status")),
+    ("junos", ("juniper_junos", "show configuration", "show version")),
+    ("juniper", ("juniper_junos", "show configuration", "show version")),
+    ("arista", ("arista_eos", "show running-config", "show version")),
+    ("palo", ("paloalto_panos", "show config running", "show system info")),
+)
+
+DEFAULT_DIRECT_NETMIKO_TYPE = "cisco_ios"
+
+
+def _direct_vendor_defaults(vendor: str) -> tuple:
+    """Best-guess netmiko device type and commands for a free-text vendor string."""
+    key = _normalize_vendor_key(vendor)
+    for keyword, defaults in _DIRECT_VENDOR_MAP:
+        if keyword in key:
+            return defaults
+    return (DEFAULT_DIRECT_NETMIKO_TYPE, "show running-config", "show version")
+
+
+def direct_lab_profile(vendor: str, connection: Dict[str, Any]) -> LabDeviceProfile:
+    """Build a profile for a device whose address the operator entered by hand.
+
+    Only ``host`` is required; the netmiko device type and the config command are derived
+    from the vendor string unless the caller overrides them. This is the path used when
+    the simulated device runs on another machine on the network, or is port-forwarded to
+    localhost through an SSH tunnel.
+    """
+    host = str(connection.get("host") or "").strip()
+    if not host:
+        raise ValueError("A host or IP address is required to connect to an external device.")
+
+    netmiko_type, command, identity_command = _direct_vendor_defaults(vendor)
+    netmiko_type = (connection.get("netmiko_device_type") or netmiko_type).strip()
+    command = (connection.get("command") or command).strip()
+
+    return LabDeviceProfile(
+        lab_key=DIRECT_LAB_KEY,
+        vendor=vendor.strip() or netmiko_type,
+        model=(connection.get("model") or f"{vendor.strip()} device").strip(),
+        device_type=(connection.get("device_type") or "Network device").strip(),
+        netmiko_device_type=netmiko_type,
+        host=host,
+        username=str(connection.get("username") or "admin"),
+        password=str(connection.get("password") or ""),
+        port=int(connection.get("port") or 22),
+        command=command,
+        identity_command=identity_command,
+    )
+
+
+def _sort_index(lab_key: str) -> int:
+    """Ordering position for a lab key; hand-entered targets sort first."""
+    if lab_key == DIRECT_LAB_KEY:
+        return -1
+    try:
+        return SUPPORTED_LAB_KEYS.index(lab_key)
+    except ValueError:
+        return len(SUPPORTED_LAB_KEYS)
+
 # Words that narrow a vendor string down to one class of lab device.
 _ROLE_HINTS = {
     "router": ("router", "routing", "rtr", "edge", "gateway"),
@@ -207,19 +283,44 @@ def _external_device_key(device_id: str) -> str:
     return f"{EXTERNAL_DEVICE_KEY_PREFIX}{device_id}"
 
 
+# Used whenever Redis is not reachable. External device support must never depend on an
+# external datastore being up: the operator has entered the details in this process.
+_memory_store: Dict[str, str] = {}
+
+
 def _save(payload: Dict[str, Any]) -> Dict[str, Any]:
+    key = _external_device_key(payload["device_id"])
+    serialized = json.dumps(payload)
+
     client = get_redis_client()
-    client.setex(
-        _external_device_key(payload["device_id"]),
-        EXTERNAL_DEVICE_TTL_SECONDS,
-        json.dumps(payload),
-    )
+    if client is not None:
+        try:
+            client.setex(key, EXTERNAL_DEVICE_TTL_SECONDS, serialized)
+            return payload
+        except Exception as err:
+            logger.warning("Redis write failed (%s); keeping external device in memory.", err)
+
+    _memory_store[key] = serialized
     return payload
 
 
-def register_external_device(device_id: str, device_name: str, vendor: str) -> Dict[str, Any]:
-    """Persist an operator-entered external device before discovery runs."""
-    candidates = candidate_lab_profiles(vendor)
+def register_external_device(
+    device_id: str,
+    device_name: str,
+    vendor: str,
+    connection: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Persist an operator-entered external device before discovery runs.
+
+    When ``connection`` carries a host, that single address is the only candidate: the
+    device is contacted exactly where the operator said it is, and the vendor string only
+    decides which netmiko driver and config command to use. Without a host, the built-in
+    lab addresses for the vendor are the candidates and discovery finds the live one.
+    """
+    if connection and str(connection.get("host") or "").strip():
+        candidates = [direct_lab_profile(vendor, connection)]
+    else:
+        candidates = candidate_lab_profiles(vendor)
     primary = candidates[0]
 
     payload = {
@@ -233,26 +334,64 @@ def register_external_device(device_id: str, device_name: str, vendor: str) -> D
         "declared_vendor": vendor,
         "lab_key": primary.lab_key,
         "candidate_lab_keys": [p.lab_key for p in candidates],
+        # Hand-entered targets are not in the built-in table, so the profile travels with
+        # the device record and rescan/bind keep working across requests.
+        "custom_profiles": {
+            p.lab_key: _profile_as_dict(p) for p in candidates if p.lab_key == DIRECT_LAB_KEY
+        },
         "bound": False,
         "connection_config": _connection_config(primary),
     }
 
     _save(payload)
     logger.info(
-        "Registered external device '%s' with %d candidate lab device(s): %s",
+        "Registered external device '%s' targeting %s at %s:%s",
         device_id,
-        len(candidates),
         ", ".join(payload["candidate_lab_keys"]),
+        primary.host,
+        primary.port,
     )
     return payload
 
 
+def _profile_as_dict(profile: LabDeviceProfile) -> Dict[str, Any]:
+    return {
+        "lab_key": profile.lab_key,
+        "vendor": profile.vendor,
+        "model": profile.model,
+        "device_type": profile.device_type,
+        "netmiko_device_type": profile.netmiko_device_type,
+        "host": profile.host,
+        "username": profile.username,
+        "password": profile.password,
+        "command": profile.command,
+        "identity_command": profile.identity_command,
+        "port": profile.port,
+    }
+
+
+def _profiles_for(device: Dict[str, Any]) -> Dict[str, LabDeviceProfile]:
+    """Every profile this device may be pointed at: built-in labs plus its own target."""
+    profiles = _lab_profiles()
+    for lab_key, data in (device.get("custom_profiles") or {}).items():
+        profiles[lab_key] = LabDeviceProfile(**data)
+    return profiles
+
+
 def get_external_device(device_id: str) -> Optional[Dict[str, Any]]:
-    try:
-        raw = get_redis_client().get(_external_device_key(device_id))
-    except Exception as err:  # Redis unavailable - treat as "not an external device"
-        logger.warning("Could not read external device '%s' from Redis: %s", device_id, err)
-        return None
+    key = _external_device_key(device_id)
+    raw = None
+
+    client = get_redis_client()
+    if client is not None:
+        try:
+            raw = client.get(key)
+        except Exception as err:
+            logger.warning("Could not read external device '%s' from Redis: %s", device_id, err)
+
+    if not raw:
+        raw = _memory_store.get(key)
+
     if not raw:
         return None
     return json.loads(raw)
@@ -336,7 +475,7 @@ def discover_nearby_devices(device: Dict[str, Any]) -> List[Dict[str, Any]]:
     what was found and what was tried but did not answer.
     """
     lab_keys = device.get("candidate_lab_keys") or [device["lab_key"]]
-    profiles = _lab_profiles()
+    profiles = _profiles_for(device)
     candidates = [profiles[key] for key in lab_keys if key in profiles]
 
     if not candidates:
@@ -345,7 +484,7 @@ def discover_nearby_devices(device: Dict[str, Any]) -> List[Dict[str, Any]]:
     with ThreadPoolExecutor(max_workers=len(candidates)) as pool:
         results = list(pool.map(_probe, candidates))
 
-    results.sort(key=lambda r: (not r["reachable"], SUPPORTED_LAB_KEYS.index(r["lab_key"])))
+    results.sort(key=lambda r: (not r["reachable"], _sort_index(r["lab_key"])))
     return results
 
 
@@ -355,7 +494,7 @@ def bind_lab_device(device_id: str, lab_key: str) -> Dict[str, Any]:
     if not device:
         raise LookupError(f"External device '{device_id}' is not registered (or its session expired).")
 
-    profiles = _lab_profiles()
+    profiles = _profiles_for(device)
     if lab_key not in profiles:
         raise ValueError(
             f"Unknown lab device '{lab_key}'. Supported lab devices: {', '.join(SUPPORTED_LAB_KEYS)}."

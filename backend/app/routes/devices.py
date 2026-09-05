@@ -33,6 +33,7 @@ from app.services.redis_service import (
     get_session_configuration,
     delete_session_configuration,
 )
+from app.services.standard_devices import STANDARD_DEVICE_CATALOG, standard_device_list
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ def create_device(device: DeviceInput) -> DeviceCreated:
             device_id=device.device_id,
             device_name=device.device_name,
             vendor=device.vendor,
+            connection=device.connection.model_dump() if device.connection else None,
         )
     except ValueError as err:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err))
@@ -159,8 +161,21 @@ def bind_device(device_id: str, payload: DeviceBindInput) -> DeviceOut:
 
 @router.get("/devices", response_model=List[DeviceListOut])
 def get_devices(db: Session = Depends(get_db)):
-    devices = db.query(Device).all()
-    return devices
+    """List the standard devices available for auditing.
+
+    Falls back to the built-in catalog when PostgreSQL is unreachable so the landing page
+    still renders - and, in particular, so the external-device workflow (which needs no
+    database at all) stays reachable.
+    """
+    try:
+        devices = db.query(Device).all()
+    except Exception as db_err:
+        logger.warning(
+            "PostgreSQL unavailable (%s); serving the built-in standard device catalog.", db_err
+        )
+        return standard_device_list()
+
+    return devices or standard_device_list()
 
 
 @router.get("/devices/{device_id}", response_model=DeviceOut)
@@ -175,6 +190,16 @@ def get_device(device_id: str, db: Session = Depends(get_db)):
         logger.warning(f"Database query failed ({db_err}).")
         device = None
     if not device:
+        if device_id in STANDARD_DEVICE_CATALOG:
+            vendor, model, device_type = STANDARD_DEVICE_CATALOG[device_id]
+            return DeviceOut(
+                device_id=device_id,
+                hostname=device_id,
+                vendor=vendor,
+                model=model,
+                device_type=device_type,
+                required_configuration={},
+            )
         raise HTTPException(status_code=404, detail=f"Device '{device_id}' not found in database.")
     return device
 
@@ -253,14 +278,9 @@ def collect_device_configuration(device_id: str, db: Session = Depends(get_db)):
         logger.warning(f"PostgreSQL connection/query failed ({db_err}). Falling back to mock device resolution.")
 
     if not device:
-        # Fallback for dynamic mock devices when DB is empty during testing
-        mock_vendor_map = {
-            "R-CORE-01": ("Cisco IOS-XE", "Cisco Router", "Router"),
-            "FW-PROD-02": ("Fortinet FortiOS", "FortiGate Firewall", "Firewall"),
-            "SW-DIST-04": ("Juniper Junos", "Juniper Switch", "Switch"),
-        }
-        if device_id in mock_vendor_map:
-            vendor, name, dev_type = mock_vendor_map[device_id]
+        # Fallback for the built-in standard devices when the DB is empty or unavailable
+        if device_id in STANDARD_DEVICE_CATALOG:
+            vendor, name, dev_type = STANDARD_DEVICE_CATALOG[device_id]
             device = Device(
                 device_id=device_id,
                 hostname=device_id,

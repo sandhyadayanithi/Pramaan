@@ -3,11 +3,33 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class ExternalConnectionInput(BaseModel):
+    """Where to reach an external device, when the operator supplies it directly.
+
+    Only ``host`` is required - it may be a LAN address of the machine running the
+    simulated device, or ``127.0.0.1`` with the forwarded ``port`` when it is reached
+    through an SSH tunnel. The netmiko driver and config command are derived from the
+    vendor unless overridden here.
+    """
+
+    host: str = Field(min_length=1)
+    port: int = Field(default=22, ge=1, le=65535)
+    username: Optional[str] = None
+    password: Optional[str] = None
+    netmiko_device_type: Optional[str] = None
+    command: Optional[str] = None
+    model: Optional[str] = None
+    device_type: Optional[str] = None
+
+
 class DeviceInput(BaseModel):
     device_id: str = Field(min_length=1)
     device_name: str = Field(min_length=1)
     vendor: str = Field(min_length=1)
     standard_device: str = Field(min_length=1)
+    # External devices only: reach the device at this address instead of the built-in
+    # lab addresses.
+    connection: Optional[ExternalConnectionInput] = None
 
 
 class DiscoveredLabDevice(BaseModel):

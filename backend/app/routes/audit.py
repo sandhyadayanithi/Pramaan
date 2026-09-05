@@ -23,6 +23,7 @@ from app.services.external_device_service import (
     get_external_device,
 )
 from app.services.redis_service import get_session_configuration
+from app.services.standard_devices import STANDARD_DEVICE_CATALOG
 
 logger = logging.getLogger(__name__)
 
@@ -32,12 +33,8 @@ router = APIRouter(tags=["audit"])
 # attributes, so the whole audit pipeline below is shared between both workflows.
 AuditableDevice = Union[Device, ExternalDeviceRecord]
 
-# Mock devices kept available so the pipeline can be exercised without a seeded database.
-MOCK_VENDOR_MAP = {
-    "R-CORE-01": ("Cisco IOS-XE", "Cisco Router", "Router"),
-    "FW-PROD-02": ("Fortinet FortiOS", "FortiGate Firewall", "Firewall"),
-    "SW-DIST-04": ("Juniper Junos", "Juniper Switch", "Switch"),
-}
+# Standard devices kept available so the pipeline can be exercised without a seeded database.
+MOCK_VENDOR_MAP = STANDARD_DEVICE_CATALOG
 
 
 def resolve_device(device_id: str, db: Session, allow_mock: bool = True) -> AuditableDevice:
