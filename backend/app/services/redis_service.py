@@ -17,9 +17,18 @@ REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", None)
 _redis_client: Optional[redis.Redis] = None
 _memory_store: Dict[str, str] = {}
 
+# Why the last connection attempt failed, for callers that need to explain themselves.
+_last_connect_error: Optional[str] = None
+
 
 def get_redis_client() -> Optional[redis.Redis]:
-    global _redis_client
+    """The shared Redis client, or ``None`` when the server cannot be reached.
+
+    Returning ``None`` is a supported outcome - every caller falls back to the in-process
+    store - so the failure reason is logged at WARNING with the address that was tried.
+    A failed attempt is not cached, so the client recovers once Redis comes back.
+    """
+    global _redis_client, _last_connect_error
     if _redis_client is None:
         try:
             client = redis.Redis(
@@ -33,11 +42,32 @@ def get_redis_client() -> Optional[redis.Redis]:
             # Quick check if server is reachable
             client.ping()
             _redis_client = client
+            _last_connect_error = None
             logger.info(f"Connected to Redis at {REDIS_HOST}:{REDIS_PORT}")
-        except Exception:
+        except Exception as err:
             _redis_client = None
-            logger.info("Redis server not reachable; using in-memory session store.")
+            _last_connect_error = f"{type(err).__name__}: {err}"
+            logger.warning(
+                "Redis at %s:%s (db %s) is not reachable (%s); using the in-process store. "
+                "Set REDIS_HOST/REDIS_PORT/REDIS_PASSWORD if the server is elsewhere.",
+                REDIS_HOST,
+                REDIS_PORT,
+                REDIS_DB,
+                _last_connect_error,
+            )
     return _redis_client
+
+
+def redis_status() -> Dict[str, Any]:
+    """Whether Redis is currently usable, and why not if it is not."""
+    client = get_redis_client()
+    return {
+        "connected": client is not None,
+        "host": REDIS_HOST,
+        "port": REDIS_PORT,
+        "db": REDIS_DB,
+        "error": _last_connect_error,
+    }
 
 
 def get_redis_key(session_id: str) -> str:

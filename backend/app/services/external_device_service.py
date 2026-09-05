@@ -299,6 +299,11 @@ def _save(payload: Dict[str, Any]) -> Dict[str, Any]:
             return payload
         except Exception as err:
             logger.warning("Redis write failed (%s); keeping external device in memory.", err)
+    else:
+        logger.warning(
+            "Redis is unavailable, so external device '%s' is stored in this process only.",
+            payload["device_id"],
+        )
 
     _memory_store[key] = serialized
     return payload
