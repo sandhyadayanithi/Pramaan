@@ -1,0 +1,44 @@
+# PRAMAAN's own service containers.
+#
+# Ports are deliberately non-default so the app can never silently attach to another
+# project's Redis or PostgreSQL running on this machine. Bring them up with:
+#   docker compose up -d
+name: pramaan
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: pramaan-redis
+    command: ["redis-server", "--requirepass", "pramaan"]
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "pramaan", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  db:
+    image: postgres:16-alpine
+    container_name: pramaan-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: pramaan
+    ports:
+      - "5442:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d pramaan"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  redis-data:
+  db-data:

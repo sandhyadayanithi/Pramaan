@@ -2,22 +2,21 @@
 
 ## Backend
 
-### 1. Start the services
+### 1. Start PRAMAAN's containers
 
-Redis holds external-device records and collected configurations. PostgreSQL holds the
-standard device inventory — optional, the app falls back to a built-in catalog without it.
+The app talks only to its own Redis and PostgreSQL containers, defined in
+`docker-compose.yml`. Their ports are non-default (`6380`, `5442`) so the app can never
+attach to another project's Redis or database running on the same machine.
 
 ```bash
-docker run -d --name pramaan-redis -p 6379:6379 redis:7-alpine
-
-docker run -d --name pramaan-db -p 5432:5432 \
-  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=pramaan postgres:16-alpine
+docker compose up -d          # from the project root
 ```
 
-Already created? Start them again with:
+Check them, and stop them when you are done:
 
 ```bash
-docker start pramaan-redis pramaan-db
+docker compose ps
+docker compose down           # add -v to also delete the stored data
 ```
 
 ### 2. Run the API
@@ -30,14 +29,12 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-Runs on http://localhost:8000 (docs at `/docs`). The startup log states whether Redis
-connected. Optional environment variables:
+Runs on http://localhost:8000 (docs at `/docs`). On startup it creates any missing
+tables and reports whether Redis connected:
 
-```bash
-REDIS_HOST=localhost REDIS_PORT=6379          # defaults
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/pramaan
-ANTHROPIC_API_KEY=sk-...                      # omit to run the audit in mock mode
-LOG_LEVEL=INFO
+```
+INFO:  app.main - Database schema ready (devices, security_controls).
+INFO:  app.main - Redis ready at localhost:6380 (db 0).
 ```
 
 ## Frontend
@@ -50,8 +47,4 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. To point at another backend:
-
-```bash
-NEXT_PUBLIC_API_URL=http://localhost:8000 npm run dev
-```
+Open http://localhost:3000.

@@ -9,10 +9,13 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
+# Defaults match the ``redis`` service in the repository's docker-compose.yml. The port
+# and password are deliberately not Redis' defaults so the app only ever talks to its own
+# container, never to some other project's Redis that happens to be on 6379.
 REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
-REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
+REDIS_PORT = int(os.getenv("REDIS_PORT", 6380))
 REDIS_DB = int(os.getenv("REDIS_DB", 0))
-REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", None)
+REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "pramaan")
 
 _redis_client: Optional[redis.Redis] = None
 _memory_store: Dict[str, str] = {}

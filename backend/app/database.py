@@ -5,9 +5,11 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+# Default matches the ``db`` service in the repository's docker-compose.yml, on a
+# non-default port so the app cannot attach to another project's PostgreSQL.
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql://postgres:postgres@localhost:5432/pramaan",
+    "postgresql://postgres:postgres@localhost:5442/pramaan",
 )
 
 # Fallback for SQLite in local lightweight testing if configured
