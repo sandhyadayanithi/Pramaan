@@ -4,9 +4,10 @@
 
 ### 1. Start PRAMAAN's containers
 
-The app talks only to its own Redis and PostgreSQL containers, defined in
-`docker-compose.yml`. Their ports are non-default (`6380`, `5442`) so the app can never
-attach to another project's Redis or database running on the same machine.
+PostgreSQL is the hosted Neon database, configured through `DATABASE_URL` in
+`backend/.env` — nothing to start for it. Only Redis runs locally, defined in
+`docker-compose.yml` on a non-default port (`6380`) so the app can never attach to
+another project's Redis running on the same machine.
 
 ```bash
 docker compose up -d          # from the project root

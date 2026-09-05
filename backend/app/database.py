@@ -5,11 +5,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# Default matches the ``db`` service in the repository's docker-compose.yml, on a
-# non-default port so the app cannot attach to another project's PostgreSQL.
+# PostgreSQL is hosted on Neon; the default below is the pooled endpoint. Override it
+# with DATABASE_URL in backend/.env to point at another database.
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql://postgres:postgres@localhost:5442/pramaan",
+    "postgresql://neondb_owner:npg_rmf9bdulWjY7@ep-royal-glade-b3x4m2ws-pooler."
+    "c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require",
 )
 
 # Fallback for SQLite in local lightweight testing if configured
