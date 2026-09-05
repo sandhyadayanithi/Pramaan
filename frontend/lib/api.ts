@@ -1,4 +1,5 @@
 import type {
+  ConnectionCheck,
   CreateDeviceInput,
   DeviceCreated,
   DeviceDetail,
@@ -56,4 +57,18 @@ export function getDevice(deviceId: string): Promise<DeviceDetail> {
 
 export function listDevices(): Promise<DeviceDetail[]> {
   return request<DeviceDetail[]>('/api/devices');
+}
+
+/**
+ * Ask the backend whether connecting to a standard device clashes with a device the
+ * admin is already connected to.
+ */
+export function checkDeviceConnection(
+  deviceId: string,
+  connectedDeviceIds: string[],
+): Promise<ConnectionCheck> {
+  return request<ConnectionCheck>(`/api/devices/${encodeURIComponent(deviceId)}/connection-check`, {
+    method: 'POST',
+    body: JSON.stringify({ connected_device_ids: connectedDeviceIds }),
+  });
 }

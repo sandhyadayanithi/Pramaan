@@ -59,3 +59,23 @@ export type DeviceDetail = {
   is_external?: boolean;
   lab_key?: string | null;
 };
+
+/** One required-configuration setting where a live connection and a new device disagree. */
+export type ConflictingSetting = {
+  setting: string;
+  connected_value: unknown;
+  requested_value: unknown;
+};
+
+/** Result of checking a standard device against the devices already connected. */
+export type ConnectionCheck = {
+  conflict: boolean;
+  device_id: string;
+  message?: string | null;
+  conflicting_settings: ConflictingSetting[];
+  connected_device_id?: string | null;
+  connected_device_label?: string | null;
+  recommended_device_id?: string | null;
+  recommended_device_label?: string | null;
+  disconnect_notice?: string | null;
+};

@@ -1,9 +1,17 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, ExternalLink, Shield, Sparkles } from 'lucide-react';
+import { Check, ExternalLink, Shield, Sparkles, Unplug } from 'lucide-react';
+import { ConnectionConflictDialog } from '@/components/ConnectionConflictDialog';
 import { DeviceModal } from '@/components/DeviceModal';
 import { DeviceSelector, type DeviceOption } from '@/components/DeviceSelector';
-import { getDevice, listDevices } from '@/lib/api';
+import { checkDeviceConnection, getDevice, listDevices } from '@/lib/api';
+import {
+  forgetConnectedDevice,
+  getConnectedDeviceIds,
+  rememberConnectedDevice,
+  setPendingDisconnectNotice,
+} from '@/lib/connections';
+import type { ConnectionCheck } from '@/types';
 
 export function GetStarted() {
   const router = useRouter();
@@ -15,6 +23,9 @@ export function GetStarted() {
   const [modalMode, setModalMode] = useState<'standard' | 'external'>('external');
   const [successId, setSuccessId] = useState<string | null>(null);
   const [standardNotice, setStandardNotice] = useState(false);
+  const [conflict, setConflict] = useState<ConnectionCheck | null>(null);
+  const [isResolvingConflict, setIsResolvingConflict] = useState(false);
+  const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
 
   useEffect(() => {
     listDevices()
@@ -22,6 +33,54 @@ export function GetStarted() {
       .catch((err) => console.error(err))
       .finally(() => setIsLoading(false));
   }, []);
+
+  /** Connect to a standard device and hand it to the audit workflow. */
+  const openAudit = async (deviceId: string) => {
+    const fullDevice = await getDevice(deviceId);
+    sessionStorage.setItem('selectedDevice', JSON.stringify(fullDevice));
+    rememberConnectedDevice(deviceId);
+    router.push('/chat');
+  };
+
+  /** Y - the recommended device's configuration coexists with the live connection. */
+  const acceptRecommendedDevice = async () => {
+    if (!conflict?.recommended_device_id) return;
+    setIsResolvingConflict(true);
+    try {
+      await openAudit(conflict.recommended_device_id);
+      setConflict(null);
+    } catch (err) {
+      console.error(err);
+      setStandardNotice(true);
+      setConflict(null);
+    } finally {
+      setIsResolvingConflict(false);
+    }
+  };
+
+  /**
+   * N - keep the chosen device, which means dropping the connection it conflicts with.
+   * The same notice is raised again once its apply/reject pass finishes.
+   */
+  const declineRecommendedDevice = async () => {
+    if (!conflict) return;
+    setIsResolvingConflict(true);
+    try {
+      const notice = conflict.disconnect_notice ?? `${conflict.connected_device_label} disconnected`;
+      if (conflict.connected_device_id) forgetConnectedDevice(conflict.connected_device_id);
+      setPendingDisconnectNotice(conflict.device_id, notice);
+      setConflict(null);
+      setDisconnectNotice(notice);
+      await new Promise((resolve) => window.setTimeout(resolve, 1600));
+      await openAudit(conflict.device_id);
+    } catch (err) {
+      console.error(err);
+      setStandardNotice(true);
+    } finally {
+      setIsResolvingConflict(false);
+      setDisconnectNotice(null);
+    }
+  };
 
   const handleSuccess = (deviceId: string) => {
     setSuccessId(deviceId);
@@ -54,9 +113,13 @@ export function GetStarted() {
               if (!selected) return;
               setIsFetchingDevice(true);
               try {
-                const fullDevice = await getDevice(selected.device_id);
-                sessionStorage.setItem('selectedDevice', JSON.stringify(fullDevice));
-                router.push('/chat');
+                // Connecting to this device may clash with one already connected.
+                const check = await checkDeviceConnection(selected.device_id, getConnectedDeviceIds());
+                if (check.conflict) {
+                  setConflict(check);
+                  return;
+                }
+                await openAudit(selected.device_id);
               } catch (err) {
                 console.error(err);
                 setStandardNotice(true);
@@ -86,6 +149,14 @@ export function GetStarted() {
         </div>
       </div>
       {successId && <div className="fixed bottom-5 right-5 z-30 flex max-w-[340px] items-start gap-3 rounded-[13px] border border-[hsl(var(--accent)/.45)] bg-[hsl(var(--primary))] px-4 py-3.5 text-[hsl(var(--primary-foreground))] shadow-[0_18px_45px_hsl(184_44%_14%/.25)]" role="status" data-testid="status-device-success"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-[hsl(var(--accent))] text-[hsl(var(--primary))]"><Check size={14} strokeWidth={3} /></span><div><div className="text-[12px] font-bold">Device added successfully</div><div className="mt-1 font-mono text-[10px] text-[hsl(var(--primary-foreground)/.6)]">{successId} is ready for review.</div></div></div>}
+      <ConnectionConflictDialog
+        check={conflict}
+        requestedDeviceLabel={selected ? `${selected.vendor} ${selected.device_type}` : 'this device'}
+        isBusy={isResolvingConflict}
+        onAccept={acceptRecommendedDevice}
+        onDecline={declineRecommendedDevice}
+      />
+      {disconnectNotice && <div className="fixed inset-0 z-50 grid place-items-center bg-[hsl(var(--primary)/.47)] p-4 backdrop-blur-[5px]" role="alert" data-testid="status-connection-disconnected"><div className="flex max-w-[360px] items-start gap-3 rounded-[14px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] px-5 py-4 shadow-[0_30px_90px_hsl(184_44%_14%/.28)]"><span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-[hsl(var(--destructive)/.1)] text-[hsl(var(--destructive))]"><Unplug size={15} /></span><div><div className="text-[13px] font-bold text-[hsl(var(--primary))]">{disconnectNotice}</div><div className="mt-1 text-[11px] text-[hsl(var(--muted-foreground))]">Opening the audit for the selected device.</div></div></div></div>}
       <DeviceModal open={modalOpen} mode={modalMode} standardDevice={modalMode === 'standard' && selected ? { name: selected.model, vendor: selected.vendor } : null} onClose={() => setModalOpen(false)} onSuccess={handleSuccess} />
     </section>
   );

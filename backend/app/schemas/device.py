@@ -87,3 +87,29 @@ class DeviceOut(DeviceBase):
 
 class DeviceListOut(DeviceBase):
     model_config = ConfigDict(from_attributes=True)
+
+
+class ConnectionCheckInput(BaseModel):
+    """Devices the admin is already connected to, sent when connecting to another one."""
+
+    connected_device_ids: List[str] = []
+
+
+class ConflictingSetting(BaseModel):
+    setting: str
+    connected_value: object
+    requested_value: object
+
+
+class ConnectionCheckOut(BaseModel):
+    """Whether connecting to ``device_id`` clashes with an existing connection."""
+
+    conflict: bool
+    device_id: str
+    message: Optional[str] = None
+    conflicting_settings: List[ConflictingSetting] = []
+    connected_device_id: Optional[str] = None
+    connected_device_label: Optional[str] = None
+    recommended_device_id: Optional[str] = None
+    recommended_device_label: Optional[str] = None
+    disconnect_notice: Optional[str] = None

@@ -7,6 +7,7 @@ import { AuditSummaryCard } from '@/components/chat/AuditSummaryCard';
 import { MOCK_AUDIT_FINDINGS, MOCK_AUDIT_SESSION_ID } from '@/lib/mockAuditData';
 import { AuditFinding, DecisionType, FindingDecision } from '@/types/audit';
 import { API_BASE } from '@/lib/api';
+import { takePendingDisconnectNotice } from '@/lib/connections';
 
 export default function AuditChatWorkflowPage() {
   const [findings, setFindings] = useState<AuditFinding[]>([]);
@@ -25,10 +26,17 @@ export default function AuditChatWorkflowPage() {
   const [collectionNotice, setCollectionNotice] = useState<string | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
+  // A connection that had to be dropped so this device could be audited. Raised once the
+  // apply/reject pass over the findings is finished; the rest of the pipeline is unchanged.
+  const [pendingDisconnectNotice, setPendingDisconnectNotice] = useState<string | null>(null);
+  const [disconnectPopup, setDisconnectPopup] = useState<string | null>(null);
+
   useEffect(() => {
     const stored = sessionStorage.getItem('selectedDevice');
     if (stored) {
-      setDevice(JSON.parse(stored));
+      const selectedDevice = JSON.parse(stored);
+      setDevice(selectedDevice);
+      setPendingDisconnectNotice(takePendingDisconnectNotice(selectedDevice.device_id));
     }
   }, []);
 
@@ -162,6 +170,12 @@ export default function AuditChatWorkflowPage() {
       return () => clearTimeout(timer);
     }
   }, [currentIndex, isAuditComplete, findings, isAnalyzed]);
+
+  useEffect(() => {
+    if (!pendingDisconnectNotice || !isAnalyzed || !isAuditComplete || findings.length === 0) return;
+    setDisconnectPopup(pendingDisconnectNotice);
+    setPendingDisconnectNotice(null);
+  }, [pendingDisconnectNotice, isAnalyzed, isAuditComplete, findings.length]);
 
   const handleRestart = () => {
     setDecisions({});
@@ -328,6 +342,30 @@ export default function AuditChatWorkflowPage() {
           )}
         </div>
       </main>
+
+      {disconnectPopup && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-zinc-950/70 p-4 backdrop-blur-sm"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={disconnectPopup}
+          data-testid="popup-connection-disconnected"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-amber-900/40 bg-zinc-900 p-6 shadow-2xl">
+            <h3 className="text-base font-semibold text-amber-400">{disconnectPopup}</h3>
+            <p className="mt-2 text-xs text-zinc-400">
+              The conflicting connection was dropped so the apply/reject decisions for {device?.vendor} {device?.device_type ?? 'device'} could be completed.
+            </p>
+            <button
+              onClick={() => setDisconnectPopup(null)}
+              className="mt-5 w-full rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-200"
+              data-testid="button-dismiss-disconnected"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

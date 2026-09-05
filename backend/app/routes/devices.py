@@ -8,6 +8,9 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Device
 from app.schemas.device import (
+    ConflictingSetting,
+    ConnectionCheckInput,
+    ConnectionCheckOut,
     DeviceBindInput,
     DeviceCreated,
     DeviceInput,
@@ -40,6 +43,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["devices"])
 
 EXTERNAL_DEVICE_MARKER = "External device"
+
+# Hardcoded connection-conflict demo, standard devices only.
+#
+# The Cisco Router connects over SSH. The Fortinet firewall requires the opposite
+# transport (ssh_enabled=false, telnet_enabled=true), which cannot be applied while the
+# SSH-only router connection is live, so the Cisco firewall - SSH-based like the router -
+# is recommended instead. Only this one pair is checked; every other selection, and every
+# external device, is unaffected.
+CONFLICT_DEMO_DEVICE_ID = "FORTI-FW-001"
+CONFLICT_DEMO_CONNECTED_DEVICE_ID = "CISCO-RTR-001"
+CONFLICT_DEMO_RECOMMENDED_DEVICE_ID = "CISCO-FW-001"
+CONFLICT_DEMO_SETTINGS = ("ssh_enabled", "telnet_enabled")
 
 
 def _discovery_summary(device_id: str, results: list) -> tuple[list, str, str | None]:
@@ -176,6 +191,100 @@ def get_devices(db: Session = Depends(get_db)):
         return standard_device_list()
 
     return devices or standard_device_list()
+
+
+def _conflict_demo_label(db: Session, device_id: str) -> str:
+    """``Cisco Router``-style name for a standard device, falling back to its id."""
+    try:
+        device = db.query(Device).filter(Device.device_id == device_id).first()
+    except Exception as db_err:
+        logger.warning("Could not read '%s' for the conflict check (%s).", device_id, db_err)
+        device = None
+
+    if device:
+        return f"{device.vendor} {device.device_type}"
+    if device_id in STANDARD_DEVICE_CATALOG:
+        vendor, _model, device_type = STANDARD_DEVICE_CATALOG[device_id]
+        return f"{vendor} {device_type}"
+    return device_id
+
+
+def _conflicting_settings(db: Session, connected_id: str, requested_id: str) -> list[ConflictingSetting]:
+    """Transport settings where the two devices' required configurations disagree."""
+    try:
+        rows = {
+            device.device_id: (device.required_configuration or {})
+            for device in db.query(Device)
+            .filter(Device.device_id.in_([connected_id, requested_id]))
+            .all()
+        }
+    except Exception as db_err:
+        logger.warning("Could not compare required configurations (%s).", db_err)
+        return []
+
+    connected_config = rows.get(connected_id, {})
+    requested_config = rows.get(requested_id, {})
+
+    return [
+        ConflictingSetting(
+            setting=setting,
+            connected_value=connected_config[setting],
+            requested_value=requested_config[setting],
+        )
+        for setting in CONFLICT_DEMO_SETTINGS
+        if setting in connected_config
+        and setting in requested_config
+        and connected_config[setting] != requested_config[setting]
+    ]
+
+
+@router.post("/devices/{device_id}/connection-check", response_model=ConnectionCheckOut)
+def check_device_connection(
+    device_id: str,
+    payload: ConnectionCheckInput,
+    db: Session = Depends(get_db),
+) -> ConnectionCheckOut:
+    """Report whether connecting to a standard device clashes with a live connection.
+
+    Scoped to the single hardcoded demo pair (see CONFLICT_DEMO_* above): connecting to
+    the Fortinet firewall while the SSH-based Cisco Router is connected. Anything else -
+    including every external device - reports no conflict.
+    """
+    if device_id != CONFLICT_DEMO_DEVICE_ID:
+        return ConnectionCheckOut(conflict=False, device_id=device_id)
+
+    if CONFLICT_DEMO_CONNECTED_DEVICE_ID not in payload.connected_device_ids:
+        return ConnectionCheckOut(conflict=False, device_id=device_id)
+
+    if get_external_device(device_id):
+        return ConnectionCheckOut(conflict=False, device_id=device_id)
+
+    connected_label = _conflict_demo_label(db, CONFLICT_DEMO_CONNECTED_DEVICE_ID)
+    recommended_label = _conflict_demo_label(db, CONFLICT_DEMO_RECOMMENDED_DEVICE_ID)
+    settings = _conflicting_settings(db, CONFLICT_DEMO_CONNECTED_DEVICE_ID, device_id)
+
+    logger.info(
+        "Connection conflict: %s cannot be applied while %s is connected (%s).",
+        device_id,
+        CONFLICT_DEMO_CONNECTED_DEVICE_ID,
+        ", ".join(s.setting for s in settings) or "transport settings",
+    )
+
+    return ConnectionCheckOut(
+        conflict=True,
+        device_id=device_id,
+        message=(
+            f"Applying changes conflicts with {connected_label}. "
+            f"Continuing with {recommended_label} resolves this. "
+            f"Do you want to choose {recommended_label}?"
+        ),
+        conflicting_settings=settings,
+        connected_device_id=CONFLICT_DEMO_CONNECTED_DEVICE_ID,
+        connected_device_label=connected_label,
+        recommended_device_id=CONFLICT_DEMO_RECOMMENDED_DEVICE_ID,
+        recommended_device_label=recommended_label,
+        disconnect_notice=f"{connected_label} disconnected",
+    )
 
 
 @router.get("/devices/{device_id}", response_model=DeviceOut)
