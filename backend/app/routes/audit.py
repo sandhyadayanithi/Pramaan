@@ -7,7 +7,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Device
+import uuid
+from app.models import Device, SecurityControl
 from app.schemas.audit import (
     NormalizeRequest,
     NormalizeResponse,
@@ -242,18 +243,77 @@ def normalize_configuration(
                 )
             )
         else:
-            # 5. Propose new control if no adequate match
+            # 5. No adequate match — ask Claude to propose a new canonical control,
+            #    then persist it in PostgreSQL so future runs can match against it.
             proposal = claude_service.propose_new_control(setting)
-            normalized_controls.append(
-                NormalizedControl(
-                    canonical_name=proposal.get("canonical_name", "PROPOSED_NEW_CONTROL"),
-                    actual_value=setting.value,
-                    source_field=setting.source_field,
-                    security_meaning=setting.security_meaning,
-                    match_confidence=match_result["confidence"],
-                    status="new_control_proposed",
+            proposed_canonical_name = proposal.get("canonical_name", "PROPOSED_NEW_CONTROL")
+
+            persisted_control: Optional[SecurityControl] = None
+            try:
+                # Guard: check whether the canonical_name already exists (e.g. from a
+                # previous audit run) before attempting an insert.
+                existing = (
+                    db.query(SecurityControl)
+                    .filter(SecurityControl.canonical_name == proposed_canonical_name)
+                    .first()
                 )
-            )
+
+                if existing:
+                    # Reuse the pre-existing row — no duplicate insert needed.
+                    persisted_control = existing
+                    logger.info(
+                        f"Claude proposed '{proposed_canonical_name}' which already exists "
+                        f"in security_controls (id={existing.control_id}). Reusing existing entry."
+                    )
+                else:
+                    new_control = SecurityControl(
+                        control_id=str(uuid.uuid4()),
+                        canonical_name=proposed_canonical_name,
+                        description=proposal.get("description", ""),
+                        category=proposal.get("category", setting.category),
+                        data_type=proposal.get("data_type", setting.data_type),
+                    )
+                    db.add(new_control)
+                    db.commit()
+                    db.refresh(new_control)
+                    persisted_control = new_control
+                    logger.info(
+                        f"Persisted new canonical control '{proposed_canonical_name}' "
+                        f"(id={new_control.control_id}) from Claude proposal for "
+                        f"setting '{setting.source_field}'."
+                    )
+            except Exception as db_err:
+                # DB failure must not abort the whole normalization run.
+                logger.error(
+                    f"Failed to persist proposed control '{proposed_canonical_name}': {db_err}. "
+                    "Continuing with transient proposal."
+                )
+                db.rollback()
+
+            if persisted_control:
+                normalized_controls.append(
+                    NormalizedControl(
+                        control_id=persisted_control.control_id,
+                        canonical_name=persisted_control.canonical_name,
+                        actual_value=setting.value,
+                        source_field=setting.source_field,
+                        security_meaning=setting.security_meaning,
+                        match_confidence=match_result["confidence"],
+                        status="new_control_persisted",
+                    )
+                )
+            else:
+                # Graceful degradation: persist failed, use transient proposal.
+                normalized_controls.append(
+                    NormalizedControl(
+                        canonical_name=proposed_canonical_name,
+                        actual_value=setting.value,
+                        source_field=setting.source_field,
+                        security_meaning=setting.security_meaning,
+                        match_confidence=match_result["confidence"],
+                        status="new_control_proposed",
+                    )
+                )
 
     # 6. Compare actual normalized configuration against required configuration to produce findings
     findings = generate_compliance_findings(device, normalized_controls, actual_config_text)
