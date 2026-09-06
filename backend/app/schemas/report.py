@@ -6,5 +6,7 @@ class ReportRequest(BaseModel):
     total_controls: int
     passed: int
     contradictions: int
+    unverified: int = 0
+    audit_status: str = "APPROVED"
     findings: List[Dict[str, Any]]
-    decisions: Dict[str, str] # finding_id -> 'accept' | 'reject'
+    decisions: Dict[str, str]  # finding_id -> 'accept' | 'reject'

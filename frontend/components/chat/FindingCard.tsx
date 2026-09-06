@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Check, X, Loader2 } from 'lucide-react';
+import { Check, X, Loader2, AlertTriangle } from 'lucide-react';
 import { AuditFinding, DecisionType, FindingDecision } from '@/types/audit';
 
 interface FindingCardProps {
@@ -25,6 +25,59 @@ export function FindingCard({
 }: FindingCardProps) {
   const isCompleted = !!decision;
   const isAccepted = decision?.decision === 'accept';
+  const isUnverified = finding.complianceStatus === 'UNVERIFIED';
+
+  /* =========================================================================
+     UNVERIFIED — read-only amber card, no Accept/Reject buttons
+     ========================================================================= */
+  if (isUnverified) {
+    return (
+      <div
+        id={`card-${finding.id}`}
+        className="rounded-xl border border-amber-900/40 bg-amber-950/20 p-5 shadow-md"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={15} className="text-amber-400 shrink-0" />
+            <span className="text-xs font-mono font-bold text-amber-400 uppercase tracking-wider">
+              Unverified
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-amber-500/10 text-amber-400">
+            {finding.severity}
+          </span>
+        </div>
+
+        {/* Control name */}
+        <h3 className="text-sm font-semibold text-zinc-100 mb-1">
+          {finding.canonical_name || finding.title}
+        </h3>
+
+        {/* Required vs detected */}
+        <div className="grid grid-cols-2 gap-2 mt-3 text-xs">
+          <div className="rounded-lg bg-zinc-900/60 border border-zinc-800 p-2">
+            <div className="text-[10px] text-zinc-500 uppercase font-semibold mb-0.5">Required</div>
+            <div className="text-zinc-300 font-mono">
+              {finding.requiredValue !== undefined && finding.requiredValue !== null
+                ? String(finding.requiredValue)
+                : 'See policy'}
+            </div>
+          </div>
+          <div className="rounded-lg bg-zinc-900/60 border border-zinc-800 p-2">
+            <div className="text-[10px] text-zinc-500 uppercase font-semibold mb-0.5">Detected</div>
+            <div className="text-amber-400/80 font-mono italic">Not found</div>
+          </div>
+        </div>
+
+        {/* Explanation */}
+        <p className="mt-3 text-xs text-zinc-400">
+          The system could not verify this control from the collected configuration.
+          Manual review is required before this device can be approved.
+        </p>
+      </div>
+    );
+  }
 
   /* =========================================================================
      COMPACT 1-LINE HISTORY FOR COMPLETED ITEMS
@@ -62,7 +115,7 @@ export function FindingCard({
   }
 
   /* =========================================================================
-     ACTIVE FOCUSED DECISION CARD
+     ACTIVE FOCUSED DECISION CARD — CONTRADICTION
      Only the critical information: Device, Issue, Evidence, Proposed Fix, Actions
      ========================================================================= */
   return (

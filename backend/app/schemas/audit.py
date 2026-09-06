@@ -22,7 +22,24 @@ class NormalizedControl(BaseModel):
     source_field: Optional[str] = None
     security_meaning: Optional[str] = None
     match_confidence: Optional[float] = None
-    status: str  # e.g., 'matched', 'new_control_proposed'
+    # found=True  → actual value was detected in the collected configuration
+    # found=False → required canonical control had no matching extracted setting (UNVERIFIED)
+    found: bool = True
+    status: str  # 'matched' | 'new_control_persisted' | 'new_control_proposed' | 'unverified'
+
+
+class NormalizedEvidence(BaseModel):
+    """
+    Traceable evidence record for a single canonical control.
+    Stored TEMPORARILY in Redis under session:{session_id}:evidence.
+    NEVER persisted in PostgreSQL.
+    """
+    canonical_name: str
+    actual_value: Any
+    found: bool
+    source_field: Optional[str] = None
+    source_value: Optional[str] = None
+    match_confidence: float = 0.0
 
 
 class AuditFindingOutput(BaseModel):

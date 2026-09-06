@@ -1,4 +1,5 @@
 import logging
+import uuid
 from io import BytesIO
 from typing import List, Dict, Any, Optional, Union
 
@@ -7,12 +8,12 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-import uuid
 from app.models import Device, SecurityControl
 from app.schemas.audit import (
     NormalizeRequest,
     NormalizeResponse,
     NormalizedControl,
+    NormalizedEvidence,
     AuditFindingOutput,
 )
 from app.schemas.compliance import ComplianceRequest, ComplianceResult
@@ -23,7 +24,10 @@ from app.services.external_device_service import (
     external_device_as_model,
     get_external_device,
 )
-from app.services.redis_service import get_session_configuration
+from app.services.redis_service import (
+    get_session_configuration,
+    store_normalized_evidence,
+)
 from app.services.standard_devices import STANDARD_DEVICE_CATALOG
 
 logger = logging.getLogger(__name__)
@@ -230,7 +234,10 @@ def normalize_configuration(
 
         if match_result["match_found"]:
             control = match_result["control"]
-            logger.info(f"Matched '{setting.source_field}' to existing control '{control.canonical_name}' (Confidence: {match_result['confidence']}).")
+            logger.info(
+                f"Matched '{setting.source_field}' to existing control "
+                f"'{control.canonical_name}' (Confidence: {match_result['confidence']})."
+            )
             normalized_controls.append(
                 NormalizedControl(
                     control_id=control.control_id,
@@ -239,6 +246,7 @@ def normalize_configuration(
                     source_field=setting.source_field,
                     security_meaning=setting.security_meaning,
                     match_confidence=match_result["confidence"],
+                    found=True,
                     status="matched",
                 )
             )
@@ -299,6 +307,7 @@ def normalize_configuration(
                         source_field=setting.source_field,
                         security_meaning=setting.security_meaning,
                         match_confidence=match_result["confidence"],
+                        found=True,
                         status="new_control_persisted",
                     )
                 )
@@ -311,11 +320,59 @@ def normalize_configuration(
                         source_field=setting.source_field,
                         security_meaning=setting.security_meaning,
                         match_confidence=match_result["confidence"],
+                        found=True,
                         status="new_control_proposed",
                     )
                 )
 
-    # 6. Compare actual normalized configuration against required configuration to produce findings
+    # 6. Synthesize UNVERIFIED controls for required controls that had no extracted match.
+    #    These come from device.required_configuration (PostgreSQL) — the keys are the
+    #    canonical names the device policy demands.
+    required_config: Dict[str, Any] = getattr(device, "required_configuration", None) or {}
+    matched_canonical_names = {nc.canonical_name for nc in normalized_controls}
+
+    for canonical_name in required_config:
+        if canonical_name not in matched_canonical_names:
+            logger.info(
+                f"Required control '{canonical_name}' not found in extracted settings — "
+                "marking as UNVERIFIED."
+            )
+            normalized_controls.append(
+                NormalizedControl(
+                    canonical_name=canonical_name,
+                    actual_value=None,
+                    source_field=None,
+                    security_meaning=None,
+                    match_confidence=0.0,
+                    found=False,
+                    status="unverified",
+                )
+            )
+
+    # 7. Build normalized evidence and store temporarily in Redis (never PostgreSQL).
+    if request.session_id:
+        evidence_list = [
+            NormalizedEvidence(
+                canonical_name=nc.canonical_name,
+                actual_value=nc.actual_value,
+                found=nc.found,
+                source_field=nc.source_field,
+                source_value=str(nc.actual_value) if nc.actual_value is not None else None,
+                match_confidence=nc.match_confidence or 0.0,
+            ).dict()
+            for nc in normalized_controls
+        ]
+        try:
+            store_normalized_evidence(
+                session_id=request.session_id,
+                evidence_list=evidence_list,
+                ttl_seconds=3600,
+            )
+        except Exception as redis_err:
+            # Evidence storage failure must not abort normalization.
+            logger.warning(f"Could not store normalized evidence in Redis: {redis_err}")
+
+    # 8. Compare actual normalized configuration against required configuration to produce findings
     findings = generate_compliance_findings(device, normalized_controls, actual_config_text)
 
     return NormalizeResponse(
@@ -324,6 +381,7 @@ def normalize_configuration(
         normalized_configuration=normalized_controls,
         findings=findings,
     )
+
 
 @router.post("/audit/{device_id}/compliance", response_model=ComplianceResult)
 def run_compliance(device_id: str, request: ComplianceRequest, db: Session = Depends(get_db)):
@@ -334,31 +392,46 @@ def run_compliance(device_id: str, request: ComplianceRequest, db: Session = Dep
     return compliance_service.evaluate_compliance(
         device_id=device_id,
         required_config=required_config,
-        normalized_config=request.normalized_configuration
+        normalized_config=request.normalized_configuration,
     )
+
 
 @router.post("/audit/{device_id}/report")
 def generate_report(device_id: str, request: ReportRequest, db: Session = Depends(get_db)):
     device = resolve_device(device_id, db)
 
-    # Check if any decision was 'reject' -> INCOMPATIBLE
+    # Block report generation if any UNVERIFIED controls remain.
+    if request.unverified > 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"Cannot generate an APPROVED report: {request.unverified} required "
+                "control(s) could not be verified from the collected configuration. "
+                "Resolve all UNVERIFIED controls before generating the final report."
+            ),
+        )
+
+    # Block report generation if any finding was rejected.
     for finding_id, decision in request.decisions.items():
-        if decision.lower() == 'reject':
-            raise HTTPException(status_code=400, detail="Cannot generate report for INCOMPATIBLE audit (rejected findings present).")
-            
+        if decision.lower() == "reject":
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot generate report for INCOMPATIBLE audit (rejected findings present).",
+            )
+
     audit_data = request.dict()
-    
+
     # 1. Claude API call to get executive summary narrative
     narrative = claude_service.generate_report_narrative(audit_data)
-    
+
     # 2. PDF Generator Service
     pdf_bytes = pdf_service.generate_compliance_pdf(device, audit_data, narrative)
-    
+
     # Return as streaming response (file download)
     return StreamingResponse(
         BytesIO(pdf_bytes),
         media_type="application/pdf",
         headers={
             "Content-Disposition": f"attachment; filename=compliance_report_{device_id}.pdf"
-        }
+        },
     )

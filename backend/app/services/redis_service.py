@@ -151,3 +151,62 @@ def delete_session_configuration(session_id: str) -> bool:
 
     return deleted
 
+
+# ---------------------------------------------------------------------------
+# Normalized evidence — temporary, session-scoped, NEVER written to PostgreSQL
+# ---------------------------------------------------------------------------
+
+def get_evidence_key(session_id: str) -> str:
+    return f"session:{session_id}:evidence"
+
+
+def store_normalized_evidence(
+    session_id: str,
+    evidence_list: list,
+    ttl_seconds: int = 3600,
+) -> None:
+    """Persist the normalized-evidence list for one audit run in Redis.
+
+    The list contains dicts serialisable from ``NormalizedEvidence``.  It is
+    keyed by session and expires with the same TTL as the raw configuration so
+    both artefacts disappear together.  Nothing here touches PostgreSQL.
+    """
+    key = get_evidence_key(session_id)
+    serialized = json.dumps(evidence_list)
+
+    client = get_redis_client()
+    if client:
+        try:
+            client.setex(key, ttl_seconds, serialized)
+            logger.info(
+                f"Stored {len(evidence_list)} evidence record(s) in Redis for session '{session_id}'"
+            )
+            return
+        except Exception as err:
+            logger.warning(f"Redis evidence write failed ({err}); falling back to in-memory store.")
+
+    _memory_store[key] = serialized
+    logger.info(
+        f"Stored {len(evidence_list)} evidence record(s) in memory for session '{session_id}'"
+    )
+
+
+def get_normalized_evidence(session_id: str) -> list:
+    """Retrieve the normalized evidence list for a session, or an empty list."""
+    key = get_evidence_key(session_id)
+    raw_data = None
+
+    client = get_redis_client()
+    if client:
+        try:
+            raw_data = client.get(key)
+        except Exception:
+            raw_data = None
+
+    if not raw_data:
+        raw_data = _memory_store.get(key)
+
+    if not raw_data:
+        return []
+
+    return json.loads(raw_data)

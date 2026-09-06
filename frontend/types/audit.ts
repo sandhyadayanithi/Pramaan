@@ -1,6 +1,8 @@
 export type SeverityLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
 export type DecisionType = 'accept' | 'reject';
 export type DecisionStatus = 'pending' | 'processing' | 'accepted' | 'rejected';
+export type ComplianceStatus = 'PASS' | 'CONTRADICTION' | 'UNVERIFIED';
+export type AuditStatus = 'APPROVED' | 'INCOMPATIBLE' | 'NEEDS_REVIEW';
 
 export interface ComplianceFinding {
   finding_id: string;
@@ -12,7 +14,7 @@ export interface ComplianceFinding {
   comparison: string;
   severity: SeverityLevel;
   evidence: string;
-  status: string;
+  status: ComplianceStatus;
 }
 
 export interface ComplianceResult {
@@ -20,6 +22,8 @@ export interface ComplianceResult {
   total_controls: number;
   passed: number;
   contradictions: number;
+  unverified: number;
+  audit_status: AuditStatus;
   findings: ComplianceFinding[];
 }
 
@@ -45,6 +49,10 @@ export interface AuditFinding {
     after: string;
   };
   impactAssessment: string;
+  /** Tristate compliance outcome — drives Accept/Reject visibility */
+  complianceStatus?: ComplianceStatus;
+  /** For UNVERIFIED: the required value the control needs */
+  requiredValue?: any;
 }
 
 export interface FindingDecision {
