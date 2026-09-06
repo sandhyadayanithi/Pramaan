@@ -384,9 +384,12 @@ def collect_device_configuration(device_id: str, db: Session = Depends(get_db)):
             collected_at=raw_config.collected_at,
             ttl_seconds=ttl_seconds,
             config_size_bytes=len(raw_config.raw_text.encode("utf-8")),
+            # An OS host reports its address as `target` (it has no lab profile), a lab
+            # network device as `lab_host`.
             message=(
                 f"Live configuration collected over SSH from "
-                f"{raw_config.metadata.get('lab_host')} and stored under session {session_id}."
+                f"{raw_config.metadata.get('lab_host') or raw_config.metadata.get('target')} "
+                f"and stored under session {session_id}."
             ),
         )
 

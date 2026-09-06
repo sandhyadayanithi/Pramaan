@@ -9,3 +9,8 @@ httpx
 anthropic
 fpdf2
 netmiko
+# SSH transport for the Linux/Windows collectors (also a netmiko dependency).
+paramiko
+# Optional: only needed to audit a Windows host over WinRM (ports 5985/5986). Windows
+# hosts reached through OpenSSH on port 22 need nothing extra.
+pywinrm

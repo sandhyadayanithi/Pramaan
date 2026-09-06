@@ -11,6 +11,11 @@ available and in a process-local store otherwise, so the external workflow runs 
 database at all. The device itself is reached directly over the network - either at one
 of the ``EXTERNAL_LAB_*`` lab addresses or at an address the operator supplies (a LAN IP,
 or ``127.0.0.1:<port>`` when the simulated device is reached through an SSH tunnel).
+
+A registered external device may also be a Linux or Windows machine rather than a
+network device. Those have no running configuration to show, so discovery and
+collection hand off to the OS collectors, which read the live system instead; see
+``app.services.collectors.linux`` and ``app.services.collectors.windows``.
 """
 
 import json
@@ -51,6 +56,10 @@ class LabDeviceProfile:
     identity_command: str
     port: int = 22
     conn_timeout: int = DISCOVERY_TIMEOUT_SECONDS
+    # "linux" or "windows" when the target is a general-purpose operating system rather
+    # than a network device. OS targets are reached with the OS collectors (commands,
+    # config files and registry reads) instead of a netmiko `show running-config`.
+    os_family: Optional[str] = None
 
 
 def _lab_env(name: str, suffix: str, default: str) -> str:
@@ -142,9 +151,59 @@ _DIRECT_VENDOR_MAP = (
 
 DEFAULT_DIRECT_NETMIKO_TYPE = "cisco_ios"
 
+# vendor keyword -> operating-system family. Checked before the network-vendor table so
+# an operator who types "Ubuntu 22.04" gets the Linux collector, not a Cisco driver.
+_OS_VENDOR_HINTS = (
+    ("windows", "windows"),
+    ("microsoft", "windows"),
+    ("linux", "linux"),
+    ("ubuntu", "linux"),
+    ("debian", "linux"),
+    ("rhel", "linux"),
+    ("red hat", "linux"),
+    ("redhat", "linux"),
+    ("centos", "linux"),
+    ("fedora", "linux"),
+    ("rocky", "linux"),
+    ("almalinux", "linux"),
+    ("suse", "linux"),
+    ("amazon linux", "linux"),
+    ("unix", "linux"),
+)
+
+# Descriptive transport labels for OS targets. Nothing passes these to netmiko: the OS
+# collectors own the connection, but the discovery response reports a driver per device.
+_OS_TRANSPORT_LABELS = {"linux": "linux_ssh", "windows": "windows_powershell"}
+_OS_IDENTITY_COMMANDS = {
+    "linux": "uname -a",
+    "windows": "[System.Environment]::OSVersion.VersionString",
+}
+# The OS collectors decide for themselves which commands to run, so there is no single
+# "show the configuration" command to record here.
+OS_EVIDENCE_COMMAND = "pramaan-os-evidence"
+
+
+def os_family_for_vendor(vendor: str) -> Optional[str]:
+    """``"linux"``/``"windows"`` when this vendor string names an OS, else ``None``."""
+    key = _normalize_vendor_key(vendor)
+    if not key:
+        return None
+    for keyword, family in _OS_VENDOR_HINTS:
+        if keyword in key:
+            return family
+    return None
+
 
 def _direct_vendor_defaults(vendor: str) -> tuple:
-    """Best-guess netmiko device type and commands for a free-text vendor string."""
+    """Best-guess transport label and commands for a free-text vendor string."""
+    os_family = os_family_for_vendor(vendor)
+    if os_family:
+        return (
+            _OS_TRANSPORT_LABELS[os_family],
+            OS_EVIDENCE_COMMAND,
+            _OS_IDENTITY_COMMANDS[os_family],
+        )
+
     key = _normalize_vendor_key(vendor)
     for keyword, defaults in _DIRECT_VENDOR_MAP:
         if keyword in key:
@@ -168,11 +227,14 @@ def direct_lab_profile(vendor: str, connection: Dict[str, Any]) -> LabDeviceProf
     netmiko_type = (connection.get("netmiko_device_type") or netmiko_type).strip()
     command = (connection.get("command") or command).strip()
 
+    os_family = os_family_for_vendor(vendor)
+    default_device_type = "Server" if os_family else "Network device"
+
     return LabDeviceProfile(
         lab_key=DIRECT_LAB_KEY,
         vendor=vendor.strip() or netmiko_type,
         model=(connection.get("model") or f"{vendor.strip()} device").strip(),
-        device_type=(connection.get("device_type") or "Network device").strip(),
+        device_type=(connection.get("device_type") or default_device_type).strip(),
         netmiko_device_type=netmiko_type,
         host=host,
         username=str(connection.get("username") or "admin"),
@@ -180,6 +242,7 @@ def direct_lab_profile(vendor: str, connection: Dict[str, Any]) -> LabDeviceProf
         port=int(connection.get("port") or 22),
         command=command,
         identity_command=identity_command,
+        os_family=os_family,
     )
 
 
@@ -233,6 +296,11 @@ def candidate_lab_profiles(vendor: str) -> List[LabDeviceProfile]:
     }
 
     if not matched_manufacturers:
+        if os_family_for_vendor(vendor):
+            raise ValueError(
+                f"'{vendor}' is an operating system, which has no built-in lab address. "
+                f"Enter the host, port and credentials of the machine to audit it."
+            )
         raise ValueError(
             f"Unsupported external lab vendor '{vendor}'. "
             f"Supported lab devices: {', '.join(SUPPORTED_LAB_KEYS)}."
@@ -276,6 +344,7 @@ def _connection_config(profile: LabDeviceProfile) -> Dict[str, Any]:
         "password": profile.password,
         "command": profile.command,
         "conn_timeout": profile.conn_timeout,
+        "os_family": profile.os_family,
     }
 
 
@@ -372,6 +441,7 @@ def _profile_as_dict(profile: LabDeviceProfile) -> Dict[str, Any]:
         "command": profile.command,
         "identity_command": profile.identity_command,
         "port": profile.port,
+        "os_family": profile.os_family,
     }
 
 
@@ -423,6 +493,47 @@ def _netmiko_params(connection: Dict[str, Any], conn_timeout: int) -> Dict[str, 
     }
 
 
+def _probe_os_host(profile: LabDeviceProfile, result: Dict[str, Any]) -> Dict[str, Any]:
+    """Reachability check for a Linux/Windows target, using the OS transports.
+
+    netmiko drives network CLIs; an operating system is reached with a plain shell or
+    PowerShell, so discovery asks the same runner the collector will later use.
+    """
+    from app.services.collectors.os_runner import build_runner
+
+    try:
+        runner = build_runner({"connection_config": _connection_config(profile)}, profile.os_family)
+    except Exception as err:
+        result["error"] = f"{type(err).__name__}: {err}"
+        logger.info("%s host at %s is not reachable: %s", profile.os_family, profile.host, err)
+        return result
+
+    try:
+        identity = runner.identify()
+        if identity.error or not identity.combined.strip():
+            result["error"] = identity.error or f"'{runner.identity_command}' returned nothing"
+            return result
+
+        result["reachable"] = True
+        result["identity"] = "\n".join(identity.combined.splitlines()[:6])
+
+        hostname = runner.run(
+            "hostname" if profile.os_family == "linux" else "$env:COMPUTERNAME"
+        )
+        if hostname.ok and hostname.text:
+            result["detected_hostname"] = hostname.text.splitlines()[0].strip()
+    finally:
+        runner.close()
+
+    logger.info(
+        "Discovered nearby %s host '%s' at %s",
+        profile.os_family,
+        result.get("detected_hostname") or "unknown hostname",
+        profile.host,
+    )
+    return result
+
+
 def _probe(profile: LabDeviceProfile) -> Dict[str, Any]:
     """Attempt an SSH handshake with one lab device and read back its identity."""
     result: Dict[str, Any] = {
@@ -438,6 +549,9 @@ def _probe(profile: LabDeviceProfile) -> Dict[str, Any]:
         "identity": None,
         "error": None,
     }
+
+    if profile.os_family:
+        return _probe_os_host(profile, result)
 
     try:
         ConnectHandler = _connect_handler()
@@ -526,10 +640,36 @@ def bind_lab_device(device_id: str, lab_key: str) -> Dict[str, Any]:
     return device
 
 
+def collect_os_evidence_from_host(device: Dict[str, Any], os_family: str) -> RawConfiguration:
+    """Collect real security evidence off a registered Linux/Windows host.
+
+    The OS collector reads the machine itself - service states, configuration files,
+    kernel parameters, the registry - so there is no running configuration to fetch and
+    nothing about the vendor-device path is involved.
+    """
+    from app.services.collectors.factory import get_os_collector
+
+    logger.info(
+        "Collecting %s security evidence from external host '%s' at %s",
+        os_family,
+        device["device_id"],
+        device["connection_config"].get("host"),
+    )
+    return get_os_collector(os_family).collect(device)
+
+
 def collect_external_configuration(device: Dict[str, Any]) -> RawConfiguration:
     """Pull the live running configuration off the bound lab device over SSH."""
     connection = device["connection_config"]
     device_id = device["device_id"]
+
+    # A Linux or Windows target has no running configuration to show; its evidence is
+    # read off the live system by the OS collector instead.
+    os_family = connection.get("os_family") or os_family_for_vendor(
+        device.get("declared_vendor") or device.get("vendor") or ""
+    )
+    if os_family:
+        return collect_os_evidence_from_host(device, os_family)
 
     logger.info(
         "Collecting configuration from external lab device '%s' at %s:%s (%s)",

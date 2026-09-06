@@ -19,6 +19,7 @@ from app.schemas.audit import (
 from app.schemas.compliance import ComplianceRequest, ComplianceResult
 from app.schemas.report import ReportRequest
 from app.services import claude_service, compliance_service, matching_service, pdf_service
+from app.services.collectors import os_evidence
 from app.services.external_device_service import (
     ExternalDeviceRecord,
     external_device_as_model,
@@ -224,16 +225,36 @@ def normalize_configuration(
     if not actual_config_text:
         actual_config_text = "version 17.3\nline vty 0 15\n transport input telnet ssh"
 
-    # 3. Extract settings via Claude
-    extracted_settings = claude_service.extract_security_settings(actual_config_text)
-
-    normalized_controls: List[NormalizedControl] = []
-
     # The required configuration this device is audited against. It lives in
     # devices.required_configuration (PostgreSQL) and is keyed by canonical name, so it
     # is read once here and attached to every control below — matched controls as well
     # as the UNVERIFIED ones synthesized in step 6.
     required_config: Dict[str, Any] = getattr(device, "required_configuration", None) or {}
+
+    normalized_controls: List[NormalizedControl] = []
+
+    # 3. Turn the collected configuration into canonical controls.
+    #
+    #    A Linux or Windows host is collected as structured evidence: the OS collector
+    #    has already read each control off the live system, so its actual values are
+    #    canonical and only need mapping onto the device policy's control names. A
+    #    network device is collected as CLI text and keeps the Claude extraction plus
+    #    fuzzy-matching path below — `extracted_settings` stays empty for the OS path,
+    #    which leaves steps 4 and 5 untouched.
+    os_document = os_evidence.parse_document(actual_config_text)
+
+    if os_document is not None:
+        normalized_controls = os_evidence.normalize_os_evidence(os_document, required_config, db)
+        extracted_settings = []
+        logger.info(
+            "Device '%s' was collected as %s OS evidence: %s of %s controls determined on the host.",
+            device_id,
+            os_document.get("os_family"),
+            os_document.get("controls_determined"),
+            os_document.get("controls_total"),
+        )
+    else:
+        extracted_settings = claude_service.extract_security_settings(actual_config_text)
 
     # 4. Match against canonical dictionary
     for setting in extracted_settings:
@@ -382,8 +403,14 @@ def normalize_configuration(
             # Evidence storage failure must not abort normalization.
             logger.warning(f"Could not store normalized evidence in Redis: {redis_err}")
 
-    # 8. Compare actual normalized configuration against required configuration to produce findings
-    findings = generate_compliance_findings(device, normalized_controls, actual_config_text)
+    # 8. Compare actual normalized configuration against required configuration to produce findings.
+    #    The pattern findings below read a network CLI configuration; an OS host has none,
+    #    and its controls go straight to the compliance engine instead.
+    findings = (
+        []
+        if os_document is not None
+        else generate_compliance_findings(device, normalized_controls, actual_config_text)
+    )
 
     return NormalizeResponse(
         device_id=device_id,
