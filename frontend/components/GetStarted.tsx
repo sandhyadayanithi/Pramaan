@@ -23,6 +23,7 @@ export function GetStarted() {
   const [modalMode, setModalMode] = useState<'standard' | 'external'>('external');
   const [successId, setSuccessId] = useState<string | null>(null);
   const [standardNotice, setStandardNotice] = useState(false);
+  const [showAlreadyConnected, setShowAlreadyConnected] = useState(false);
   const [conflict, setConflict] = useState<ConnectionCheck | null>(null);
   const [isResolvingConflict, setIsResolvingConflict] = useState(false);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
@@ -107,10 +108,19 @@ export function GetStarted() {
           <DeviceSelector
             devices={devices}
             isLoading={isLoading || isFetchingDevice}
+            showAlreadyConnected={showAlreadyConnected}
             selected={selected}
-            onSelect={(device) => { setSelected(device); setStandardNotice(false); }}
+            onSelect={(device) => { 
+              setSelected(device); 
+              setStandardNotice(false); 
+              setShowAlreadyConnected(false);
+            }}
             onChoose={async () => {
               if (!selected) return;
+              if (selected.is_connected && !showAlreadyConnected) {
+                setShowAlreadyConnected(true);
+                return;
+              }
               setIsFetchingDevice(true);
               try {
                 // Connecting to this device may clash with one already connected.
@@ -125,11 +135,20 @@ export function GetStarted() {
                 setStandardNotice(true);
               } finally {
                 setIsFetchingDevice(false);
+                setShowAlreadyConnected(false);
               }
             }}
           />
           <div className="mt-5 flex items-center gap-2 text-[11px] text-[hsl(var(--muted-foreground))]">
-            {standardNotice && selected ? <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {selected.vendor} {selected.model} failed to load</> : selected ? <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {selected.vendor} {selected.model} selected</> : 'Select one option to continue'}
+            {showAlreadyConnected ? (
+              <><Check size={14} className="text-green-500" /> <span className="text-green-500 font-bold">Already Connected / Already Compatible</span></>
+            ) : standardNotice && selected ? (
+              <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {selected.vendor} {selected.model} failed to load</>
+            ) : selected ? (
+              <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {selected.vendor} {selected.model} selected</>
+            ) : (
+              'Select one option to continue'
+            )}
           </div>
         </div>
         <div className="rounded-[20px] border border-dashed border-[hsl(var(--primary)/.24)] bg-[hsl(var(--accent)/.08)] p-5 sm:p-7 lg:col-start-2">

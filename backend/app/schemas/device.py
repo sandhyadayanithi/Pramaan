@@ -76,6 +76,7 @@ class DeviceBase(BaseModel):
     vendor: str
     model: str
     device_type: str
+    is_connected: bool = False
 
 
 class DeviceOut(DeviceBase):

@@ -24,6 +24,7 @@ def standard_device_list() -> List[Dict[str, Any]]:
             "vendor": vendor,
             "model": model,
             "device_type": device_type,
+            "is_connected": False,
         }
         for device_id, (vendor, model, device_type) in STANDARD_DEVICE_CATALOG.items()
     ]

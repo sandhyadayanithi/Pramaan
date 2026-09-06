@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, String, Text, DateTime, JSON
+from sqlalchemy import Column, String, Text, DateTime, JSON, Boolean
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.database import Base
@@ -17,6 +17,7 @@ class Device(Base):
     model = Column(String)
     device_type = Column(String)
     required_configuration = Column(JSONType)
+    is_connected = Column(Boolean, default=False)
 
 
 class SecurityControl(Base):

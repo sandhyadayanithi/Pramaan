@@ -7,6 +7,7 @@ export type DeviceOption = {
   model: string;
   device_type: string;
   required_configuration?: any;
+  is_connected?: boolean;
 };
 
 type DeviceSelectorProps = {
@@ -15,9 +16,10 @@ type DeviceSelectorProps = {
   onSelect: (device: DeviceOption | null) => void;
   onChoose: () => void;
   isLoading?: boolean;
+  showAlreadyConnected?: boolean;
 };
 
-export function DeviceSelector({ devices, selected, onSelect, onChoose, isLoading }: DeviceSelectorProps) {
+export function DeviceSelector({ devices, selected, onSelect, onChoose, isLoading, showAlreadyConnected }: DeviceSelectorProps) {
   return (
     <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
       <label className="block">
@@ -56,7 +58,7 @@ export function DeviceSelector({ devices, selected, onSelect, onChoose, isLoadin
         className="group inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary))] px-5 text-[12px] font-bold text-[hsl(var(--primary-foreground))] transition-all hover:-translate-y-0.5 hover:bg-[hsl(184_44%_20%)] disabled:cursor-not-allowed disabled:bg-[hsl(var(--muted))] disabled:text-[hsl(var(--muted-foreground))] disabled:shadow-none"
         data-testid="button-choose-device"
       >
-        {isLoading ? 'Loading...' : 'Choose Device'}
+        {isLoading ? 'Loading...' : showAlreadyConnected ? 'Run Checks Anyway' : 'Choose Device'}
         <ArrowRight size={14} className="transition-transform group-hover:translate-x-1" />
       </button>
     </div>
