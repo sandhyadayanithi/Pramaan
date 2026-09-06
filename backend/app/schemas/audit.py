@@ -19,6 +19,10 @@ class NormalizedControl(BaseModel):
     control_id: Optional[str] = None
     canonical_name: str
     actual_value: Any
+    # The value this device's policy demands for the control, read from
+    # devices.required_configuration in PostgreSQL. None when the device policy
+    # does not cover the control at all.
+    required_value: Any = None
     source_field: Optional[str] = None
     security_meaning: Optional[str] = None
     match_confidence: Optional[float] = None
@@ -36,6 +40,7 @@ class NormalizedEvidence(BaseModel):
     """
     canonical_name: str
     actual_value: Any
+    required_value: Any = None
     found: bool
     source_field: Optional[str] = None
     source_value: Optional[str] = None

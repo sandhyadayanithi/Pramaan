@@ -229,6 +229,12 @@ def normalize_configuration(
 
     normalized_controls: List[NormalizedControl] = []
 
+    # The required configuration this device is audited against. It lives in
+    # devices.required_configuration (PostgreSQL) and is keyed by canonical name, so it
+    # is read once here and attached to every control below — matched controls as well
+    # as the UNVERIFIED ones synthesized in step 6.
+    required_config: Dict[str, Any] = getattr(device, "required_configuration", None) or {}
+
     # 4. Match against canonical dictionary
     for setting in extracted_settings:
         match_result = matching_service.find_best_canonical_match(setting, db)
@@ -244,6 +250,7 @@ def normalize_configuration(
                     control_id=control.control_id,
                     canonical_name=control.canonical_name,
                     actual_value=setting.value,
+                    required_value=required_config.get(control.canonical_name),
                     source_field=setting.source_field,
                     security_meaning=setting.security_meaning,
                     match_confidence=match_result["confidence"],
@@ -305,6 +312,7 @@ def normalize_configuration(
                         control_id=persisted_control.control_id,
                         canonical_name=persisted_control.canonical_name,
                         actual_value=setting.value,
+                        required_value=required_config.get(persisted_control.canonical_name),
                         source_field=setting.source_field,
                         security_meaning=setting.security_meaning,
                         match_confidence=match_result["confidence"],
@@ -318,6 +326,7 @@ def normalize_configuration(
                     NormalizedControl(
                         canonical_name=proposed_canonical_name,
                         actual_value=setting.value,
+                        required_value=required_config.get(proposed_canonical_name),
                         source_field=setting.source_field,
                         security_meaning=setting.security_meaning,
                         match_confidence=match_result["confidence"],
@@ -327,12 +336,10 @@ def normalize_configuration(
                 )
 
     # 6. Synthesize UNVERIFIED controls for required controls that had no extracted match.
-    #    These come from device.required_configuration (PostgreSQL) — the keys are the
-    #    canonical names the device policy demands.
-    required_config: Dict[str, Any] = getattr(device, "required_configuration", None) or {}
+    #    The keys of required_config are the canonical names the device policy demands.
     matched_canonical_names = {nc.canonical_name for nc in normalized_controls}
 
-    for canonical_name in required_config:
+    for canonical_name, required_value in required_config.items():
         if canonical_name not in matched_canonical_names:
             logger.info(
                 f"Required control '{canonical_name}' not found in extracted settings — "
@@ -342,6 +349,7 @@ def normalize_configuration(
                 NormalizedControl(
                     canonical_name=canonical_name,
                     actual_value=None,
+                    required_value=required_value,
                     source_field=None,
                     security_meaning=None,
                     match_confidence=0.0,
@@ -356,6 +364,7 @@ def normalize_configuration(
             NormalizedEvidence(
                 canonical_name=nc.canonical_name,
                 actual_value=nc.actual_value,
+                required_value=nc.required_value,
                 found=nc.found,
                 source_field=nc.source_field,
                 source_value=str(nc.actual_value) if nc.actual_value is not None else None,

@@ -3,6 +3,7 @@
 import React from 'react';
 import { Check, X, Loader2, AlertTriangle } from 'lucide-react';
 import { AuditFinding, DecisionType, FindingDecision } from '@/types/audit';
+import { formatPolicyValue } from '@/lib/api';
 
 interface FindingCardProps {
   finding: AuditFinding;
@@ -59,9 +60,7 @@ export function FindingCard({
           <div className="rounded-lg bg-zinc-900/60 border border-zinc-800 p-2">
             <div className="text-[10px] text-zinc-500 uppercase font-semibold mb-0.5">Required</div>
             <div className="text-zinc-300 font-mono">
-              {finding.requiredValue !== undefined && finding.requiredValue !== null
-                ? String(finding.requiredValue)
-                : 'See policy'}
+              {formatPolicyValue(finding.requiredValue) ?? 'See policy'}
             </div>
           </div>
           <div className="rounded-lg bg-zinc-900/60 border border-zinc-800 p-2">

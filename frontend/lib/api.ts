@@ -76,3 +76,19 @@ export function checkDeviceConnection(
     body: JSON.stringify({ connected_device_ids: connectedDeviceIds }),
   });
 }
+
+/**
+ * Render a required/actual policy value for display.
+ * Values come from devices.required_configuration, so they are booleans, numbers,
+ * strings, or comparison objects like { type: 'min', value: 12 }.
+ */
+export function formatPolicyValue(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    if ('type' in obj && 'value' in obj) return `${obj.type} ${String(obj.value)}`;
+    return JSON.stringify(obj);
+  }
+  return String(value);
+}

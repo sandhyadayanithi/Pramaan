@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { CheckCircle2, RotateCcw, ArrowRight, AlertTriangle } from 'lucide-react';
 import { AuditFinding, FindingDecision, AuditStatus } from '@/types/audit';
+import { formatPolicyValue } from '@/lib/api';
 
 interface AuditSummaryCardProps {
   findings: AuditFinding[];
@@ -156,7 +157,7 @@ export function AuditSummaryCard({
                   <li key={f.id} className="bg-amber-950/30 p-2 rounded border border-amber-900/30 text-amber-200">
                     <div className="font-mono font-semibold">{f.canonical_name || f.title}</div>
                     <div className="text-amber-300/80 mt-0.5">Required: {
-                      f.requiredValue !== undefined ? String(f.requiredValue) : 'See policy'
+                      formatPolicyValue(f.requiredValue) ?? 'See policy'
                     }</div>
                     <div className="text-amber-300/80">Actual: Not detected</div>
                   </li>
