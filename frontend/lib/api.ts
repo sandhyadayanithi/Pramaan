@@ -59,6 +59,10 @@ export function listDevices(): Promise<DeviceDetail[]> {
   return request<DeviceDetail[]>('/api/devices');
 }
 
+export function checkDeviceExists(deviceId: string): Promise<{ exists: boolean }> {
+  return request<{ exists: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/exists`);
+}
+
 /**
  * Ask the backend whether connecting to a standard device clashes with a device the
  * admin is already connected to.

@@ -287,6 +287,17 @@ def check_device_connection(
     )
 
 
+@router.get("/devices/{device_id}/exists")
+def check_device_exists(device_id: str, db: Session = Depends(get_db)):
+    """Check if a device already exists persistently in PostgreSQL."""
+    try:
+        exists = db.query(Device.device_id).filter(Device.device_id == device_id).first() is not None
+        return {"exists": exists}
+    except Exception as err:
+        logger.warning(f"Database query failed during existence check: {err}")
+        return {"exists": False}
+
+
 @router.get("/devices/{device_id}", response_model=DeviceOut)
 def get_device(device_id: str, db: Session = Depends(get_db)):
     external_device = get_external_device(device_id)

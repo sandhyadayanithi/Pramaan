@@ -269,6 +269,7 @@ export default function AuditChatWorkflowPage() {
     try {
       const payload = {
         device_id: device.device_id,
+        session_id: activeSessionId,
         total_controls: complianceResult.total_controls,
         passed: complianceResult.passed,
         contradictions: complianceResult.contradictions,

@@ -10,7 +10,7 @@ import {
   Router,
   X,
 } from 'lucide-react';
-import { bindLabDevice, createDevice, discoverNearbyDevices, getDevice } from '@/lib/api';
+import { bindLabDevice, checkDeviceExists, createDevice, discoverNearbyDevices, getDevice } from '@/lib/api';
 import type { DiscoveredLabDevice } from '@/types';
 
 type SelectedDevice = { name: string; vendor: string };
@@ -33,8 +33,8 @@ type FormValues = {
   password: string;
 };
 
-/** 'form' collects the device details, 'discovery' shows what was found nearby. */
-type Stage = 'form' | 'discovery';
+/** 'form' collects the device details, 'exists_prompt' handles existing devices, 'discovery' shows what was found nearby. */
+type Stage = 'form' | 'exists_prompt' | 'discovery';
 
 const EXTERNAL_MARKER = 'External device';
 
@@ -84,8 +84,8 @@ export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: 
     setErrors((current) => ({ ...current, [key]: undefined }));
   };
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const submit = async (event: FormEvent<HTMLFormElement> | null, skipCheck = false) => {
+    if (event) event.preventDefault();
     const nextErrors: Partial<FormValues> = {};
     if (!values.deviceId.trim()) nextErrors.deviceId = 'Device ID is required.';
     if (!values.deviceName.trim()) nextErrors.deviceName = 'Device name is required.';
@@ -103,14 +103,24 @@ export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: 
 
     setIsSubmitting(true);
     setStageError(null);
+
     try {
+      if (isExternal && !skipCheck) {
+        // Step 1: Check if this Netmiko device already exists in the DB
+        const { exists } = await checkDeviceExists(values.deviceId.trim());
+        if (exists) {
+          setStage('exists_prompt');
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
+      // Step 2: Register device
       const response = await createDevice({
         device_id: values.deviceId.trim(),
         device_name: values.deviceName.trim(),
         vendor: values.vendor.trim(),
         standard_device: standardDevice?.name ?? EXTERNAL_MARKER,
-        // External devices are reached straight over the network at this address; no
-        // database lookup is involved anywhere in this flow.
         ...(isExternal
           ? {
               connection: {
@@ -130,8 +140,7 @@ export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: 
         return;
       }
 
-      // External devices continue into discovery: the app reaches out over SSH and
-      // reports which simulated network device is actually nearby.
+      // External devices continue into discovery
       setDiscovered(response.discovered_devices ?? []);
       setDiscoveryMessage(response.message);
       setSelectedLabKey(response.bound_lab_key ?? null);
@@ -140,6 +149,24 @@ export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: 
       const message = error instanceof Error ? error.message : 'We could not register this device.';
       if (isExternal && stage === 'discovery') setStageError(message);
       else setErrors({ deviceId: message });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const useExistingConfiguration = async () => {
+    setIsSubmitting(true);
+    try {
+      const deviceId = values.deviceId.trim();
+      const fullDevice = await getDevice(deviceId);
+      // Treat as standard device by skipping Netmiko flow
+      sessionStorage.setItem('selectedDevice', JSON.stringify(fullDevice));
+      onSuccess(deviceId);
+      onClose();
+      router.push('/chat');
+    } catch (error) {
+      setErrors({ deviceId: error instanceof Error ? error.message : 'Failed to load existing device.' });
+      setStage('form');
     } finally {
       setIsSubmitting(false);
     }
@@ -191,7 +218,7 @@ export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: 
         </div>
 
         {stage === 'form' ? (
-          <form onSubmit={submit} className="space-y-5 px-6 py-6 sm:px-8">
+          <form onSubmit={(e) => submit(e)} className="space-y-5 px-6 py-6 sm:px-8">
             <Field label="Device ID" hint="A unique identifier in your inventory" value={values.deviceId} error={errors.deviceId} onChange={(value) => updateValue('deviceId', value)} testId="input-device-id" placeholder="e.g. edge-sfo-042" />
             <Field label="Device Name" hint="A recognizable name for your team" value={values.deviceName} error={errors.deviceName} onChange={(value) => updateValue('deviceName', value)} testId="input-device-name" placeholder="e.g. SFO edge router" />
             <Field label="Vendor" hint="The manufacturer of this device" value={values.vendor} error={errors.vendor} onChange={(value) => updateValue('vendor', value)} testId="input-device-vendor" placeholder="e.g. Cisco" />
@@ -224,6 +251,48 @@ export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: 
               </button>
             </div>
           </form>
+        ) : stage === 'exists_prompt' ? (
+          <div className="space-y-6 px-6 py-6 sm:px-8">
+            <div className="flex items-start gap-3 rounded-[12px] border border-blue-900/40 bg-blue-950/20 px-4 py-4 text-[13px] text-blue-200 shadow-sm">
+              <AlertCircle size={18} className="mt-0.5 shrink-0 text-blue-400" />
+              <div>
+                <p className="font-semibold text-blue-300">Configuration already exists for this device.</p>
+                <p className="mt-1 text-xs text-blue-200/80 leading-relaxed">
+                  You can use the stored configuration and normalized device data from a previous audit, or run the live Netmiko connection again to fetch the latest configuration.
+                </p>
+              </div>
+            </div>
+            
+            <div className="flex flex-col gap-3 pt-2">
+              <button 
+                type="button" 
+                onClick={useExistingConfiguration} 
+                disabled={isSubmitting}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600/20 border border-blue-500/30 px-5 py-3 text-[13px] font-bold text-blue-400 transition-colors hover:bg-blue-600/30 disabled:opacity-50"
+              >
+                {isSubmitting ? <Loader2 size={15} className="animate-spin" /> : null}
+                Use Existing Configuration
+              </button>
+              
+              <button 
+                type="button" 
+                onClick={() => submit(null, true)} 
+                disabled={isSubmitting}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[hsl(var(--primary))] px-5 py-3 text-[13px] font-bold text-[hsl(var(--primary-foreground))] transition-colors hover:bg-[hsl(184_44%_20%)] disabled:opacity-50"
+              >
+                {isSubmitting ? <Loader2 size={15} className="animate-spin" /> : null}
+                Run Netmiko Again
+              </button>
+              
+              <button 
+                type="button" 
+                onClick={() => setStage('form')} 
+                className="w-full mt-1 text-[12px] text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--primary))] transition-colors"
+              >
+                Go back
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="space-y-4 px-6 py-6 sm:px-8" data-testid="panel-device-discovery">
             <div className={`flex items-start gap-2 rounded-[10px] px-3.5 py-3 text-[12px] leading-5 ${reachable.length > 0 ? 'bg-[hsl(var(--accent)/.2)] text-[hsl(var(--primary))]' : 'border border-[hsl(var(--destructive)/.24)] bg-[hsl(var(--destructive)/.07)] text-[hsl(var(--destructive))]'}`} data-testid="status-discovery-message">

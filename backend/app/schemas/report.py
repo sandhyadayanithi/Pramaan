@@ -1,8 +1,9 @@
 from pydantic import BaseModel
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 
 class ReportRequest(BaseModel):
     device_id: str
+    session_id: Optional[str] = None
     total_controls: int
     passed: int
     contradictions: int

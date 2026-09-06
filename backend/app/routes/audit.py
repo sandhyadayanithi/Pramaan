@@ -27,6 +27,7 @@ from app.services.external_device_service import (
 from app.services.redis_service import (
     get_session_configuration,
     store_normalized_evidence,
+    get_normalized_evidence,
 )
 from app.services.standard_devices import STANDARD_DEVICE_CATALOG
 
@@ -427,6 +428,39 @@ def generate_report(device_id: str, request: ReportRequest, db: Session = Depend
     # 2. PDF Generator Service
     pdf_bytes = pdf_service.generate_compliance_pdf(device, audit_data, narrative)
 
+    # 3. Persist Netmiko (external) device after successful audit
+    if getattr(device, "is_external", False) and request.session_id:
+        try:
+            evidence_list = get_normalized_evidence(request.session_id)
+            if evidence_list:
+                required_config = {
+                    item["canonical_name"]: item["actual_value"]
+                    for item in evidence_list
+                }
+                db_device = db.query(Device).filter(Device.device_id == device_id).first()
+                if not db_device:
+                    db_device = Device(
+                        device_id=device_id,
+                        hostname=device.hostname,
+                        vendor=device.vendor,
+                        model=device.model,
+                        device_type=device.device_type,
+                        required_configuration=required_config,
+                    )
+                    db.add(db_device)
+                else:
+                    db_device.required_configuration = required_config
+                    db_device.hostname = device.hostname
+                    db_device.vendor = device.vendor
+                    db_device.model = device.model
+                    db_device.device_type = device.device_type
+                
+                db.commit()
+                logger.info(f"Persisted external device '{device_id}' to PostgreSQL with its normalized configuration.")
+        except Exception as err:
+            logger.error(f"Failed to persist external device '{device_id}' to PostgreSQL: {err}")
+            db.rollback()
+
     # Return as streaming response (file download)
     return StreamingResponse(
         BytesIO(pdf_bytes),
@@ -435,3 +469,4 @@ def generate_report(device_id: str, request: ReportRequest, db: Session = Depend
             "Content-Disposition": f"attachment; filename=compliance_report_{device_id}.pdf"
         },
     )
+
