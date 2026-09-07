@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Check, ExternalLink, Sparkles, Unplug } from 'lucide-react';
+import { ArrowRight, Check, ExternalLink, Loader2, Sparkles, Unplug } from 'lucide-react';
 import { ConnectionConflictDialog } from '@/components/ConnectionConflictDialog';
 import { DeviceModal } from '@/components/DeviceModal';
 import { DeviceSelector, type DeviceOption } from '@/components/DeviceSelector';
@@ -18,6 +18,7 @@ export function GetStarted() {
   const [devices, setDevices] = useState<DeviceOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isFetchingDevice, setIsFetchingDevice] = useState(false);
+  const [fetchingDeviceId, setFetchingDeviceId] = useState<string | null>(null);
   const [selected, setSelected] = useState<DeviceOption | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'standard' | 'external'>('external');
@@ -57,6 +58,7 @@ export function GetStarted() {
     console.log('[PRAMAAN-ISCONNECTED-DEBUG] Connected Devices section: Run Checks triggered for:', device);
     setSelected(device);
     setShowAlreadyConnected(true);
+    setFetchingDeviceId(device.device_id);
     setIsFetchingDevice(true);
     try {
       const check = await checkDeviceConnection(device.device_id, getConnectedDeviceIds());
@@ -71,6 +73,7 @@ export function GetStarted() {
       setStandardNotice(true);
     } finally {
       setIsFetchingDevice(false);
+      setFetchingDeviceId(null);
     }
   };
 
@@ -238,41 +241,57 @@ export function GetStarted() {
             <div className="grid gap-3 sm:grid-cols-2">
               {devices
                 .filter((d) => d.is_connected)
-                .map((device) => (
-                  <div
-                    key={device.device_id}
-                    className="flex flex-col justify-between rounded-[14px] border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4 transition-all hover:border-[hsl(var(--primary)/.4)] hover:shadow-sm"
-                    data-testid={`connected-device-card-${device.device_id}`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] font-bold text-[hsl(var(--primary))] truncate">
-                          {device.hostname || device.device_id}
-                        </span>
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                          <span className="size-1.5 rounded-full bg-emerald-500" />
-                          Connected
-                        </span>
-                      </div>
-                      <div className="mt-1 text-[12px] font-semibold text-[hsl(var(--primary))]">
-                        {device.vendor} {device.model}
-                      </div>
-                      <div className="mt-0.5 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
-                        ID: {device.device_id} • Type: {device.device_type}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isLoading || isFetchingDevice}
-                      onClick={() => handleRunChecksForConnectedDevice(device)}
-                      className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-full bg-[hsl(var(--primary))] px-3.5 py-2 text-[11px] font-bold text-[hsl(var(--primary-foreground))] transition-all hover:-translate-y-0.5 hover:bg-[hsl(184_44%_20%)] disabled:opacity-50"
-                      data-testid={`button-run-checks-${device.device_id}`}
+                .map((device) => {
+                  const isThisFetching = fetchingDeviceId === device.device_id;
+                  return (
+                    <div
+                      key={device.device_id}
+                      className="flex flex-col justify-between rounded-[14px] border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4 transition-all hover:border-[hsl(var(--primary)/.4)] hover:shadow-sm"
+                      data-testid={`connected-device-card-${device.device_id}`}
                     >
-                      Run Checks
-                      <ArrowRight size={13} />
-                    </button>
-                  </div>
-                ))}
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] font-bold text-[hsl(var(--primary))] truncate">
+                            {device.hostname || device.device_id}
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            <span className="size-1.5 rounded-full bg-emerald-500" />
+                            Connected
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[12px] font-semibold text-[hsl(var(--primary))]">
+                          {device.vendor} {device.model}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
+                          ID: {device.device_id} • Type: {device.device_type}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isLoading || isFetchingDevice}
+                        onClick={() => handleRunChecksForConnectedDevice(device)}
+                        className={`mt-4 inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-[11px] font-bold transition-all ${
+                          isThisFetching
+                            ? 'bg-[hsl(var(--primary)/.7)] text-[hsl(var(--primary-foreground))] cursor-wait'
+                            : 'bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))] hover:-translate-y-0.5 hover:bg-[hsl(184_44%_20%)]'
+                        }`}
+                        data-testid={`button-run-checks-${device.device_id}`}
+                      >
+                        {isThisFetching ? (
+                          <>
+                            Connecting...
+                            <Loader2 size={13} className="animate-spin" />
+                          </>
+                        ) : (
+                          <>
+                            Run Checks
+                            <ArrowRight size={13} />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
             </div>
           )}
         </div>
@@ -290,3 +309,4 @@ export function GetStarted() {
     </section>
   );
 }
+
