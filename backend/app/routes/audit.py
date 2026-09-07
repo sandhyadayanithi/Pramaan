@@ -227,8 +227,12 @@ def _log_audit_debug_trace(
 
     # REQUIRED CONFIGURATION
     lines.append("[PRAMAAN-AUDIT] REQUIRED CONFIGURATION:")
-    if required_config:
-        for k, v in required_config.items():
+    valid_required = {
+        k: v for k, v in required_config.items()
+        if compliance_service._is_valid_requirement(v)
+    }
+    if valid_required:
+        for k, v in valid_required.items():
             lines.append(f"[PRAMAAN-AUDIT] {k}: {v}")
     else:
         lines.append("[PRAMAAN-AUDIT] (No required configuration found for this device)")
@@ -337,7 +341,7 @@ def _log_audit_debug_trace(
 
     # COMPLIANCE INPUT
     lines.append("[PRAMAAN-AUDIT] COMPLIANCE INPUT:")
-    for k, req_v in required_config.items():
+    for k, req_v in valid_required.items():
         resolved_k = os_evidence.resolve_canonical(k)
         matched_nc = next((nc for nc in normalized_controls if os_evidence.resolve_canonical(nc.canonical_name) == resolved_k), None)
         act_v = matched_nc.actual_value if (matched_nc and matched_nc.found) else "NOT_FOUND"
@@ -346,7 +350,7 @@ def _log_audit_debug_trace(
 
     # FINAL RESULT
     lines.append("[PRAMAAN-AUDIT] FINAL RESULT:")
-    for k, req_v in required_config.items():
+    for k, req_v in valid_required.items():
         resolved_k = os_evidence.resolve_canonical(k)
         finding = next((f for f in compliance_result.findings if os_evidence.resolve_canonical(f.canonical_name) == resolved_k), None)
         if finding:
@@ -564,6 +568,8 @@ def normalize_configuration(
     }
 
     for canonical_name, required_value in required_config.items():
+        if not compliance_service._is_valid_requirement(required_value):
+            continue
         if os_evidence.resolve_canonical(canonical_name) not in matched_canonical_names:
             logger.info(
                 f"Required control '{canonical_name}' not found in extracted settings — "

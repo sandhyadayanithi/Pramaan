@@ -167,40 +167,61 @@ def _compare_values(required: Any, actual: Any, canonical_name: str = "") -> Tup
     return compliant, desc
 
 
+def _is_valid_requirement(val: Any) -> bool:
+    """True if val represents a valid security requirement (not None, empty string, or '-')."""
+    if val is None:
+        return False
+    if isinstance(val, dict) and "value" in val:
+        val = val["value"]
+        if val is None:
+            return False
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in ("", "-", "null", "none", "n/a", "undefined"):
+            return False
+    return True
+
+
 def evaluate_compliance(
     device_id: str,
     required_config: dict,
     normalized_config: list[dict],
 ) -> ComplianceResult:
-    """Evaluate compliance with a tristate outcome per required control.
+    """Evaluate compliance driven strictly by valid REQUIRED configuration items.
 
-    PASS          — actual value found and satisfies the requirement.
-    CONTRADICTION — actual value found but violates the requirement.
-    UNVERIFIED    — required control had no matching actual value (found=False).
+    PASS          — required control exists, actual value found, and satisfies requirement.
+    CONTRADICTION — required control exists, actual value found, but violates requirement.
+    UNVERIFIED    — required control exists, but actual configuration does not contain it.
 
-    Final audit_status:
-      APPROVED     — all controls pass, no unverified controls.
-      INCOMPATIBLE — at least one CONTRADICTION remains.
-      NEEDS_REVIEW — no contradictions but at least one UNVERIFIED control.
+    Controls present only in ACTUAL but absent in REQUIRED are completely ignored.
+    Controls with null, empty, or '-' in REQUIRED are treated as no requirement and omitted.
     """
-    findings = []
+    findings: List[ComplianceFinding] = []
     passed = 0
     contradictions = 0
     unverified = 0
-    total_controls = len(required_config)
 
+    # 1. Filter required_config for valid requirements only
+    valid_required = {
+        k: v for k, v in (required_config or {}).items()
+        if _is_valid_requirement(v)
+    }
+    total_controls = len(valid_required)
+
+    # 2. Map normalized configuration by resolved canonical name
     normalized_map = {
         resolve_canonical(ctrl["canonical_name"]): ctrl
-        for ctrl in normalized_config
+        for ctrl in (normalized_config or [])
         if isinstance(ctrl, dict) and ctrl.get("canonical_name")
     }
 
-    for canonical_name, req_val in required_config.items():
+    # 3. Iterate strictly over valid REQUIRED controls
+    for canonical_name, req_val in valid_required.items():
         resolved_name = resolve_canonical(canonical_name)
         ctrl = normalized_map.get(resolved_name)
-        target_name = ctrl.get("canonical_name") if (ctrl and ctrl.get("canonical_name")) else resolved_name
+        target_name = ctrl.get("canonical_name") if (ctrl and ctrl.get("canonical_name")) else canonical_name
 
-        # ── UNVERIFIED: control required but not found in actual configuration ──
+        # ── UNVERIFIED: Required control missing or actual value unavailable ──
         if ctrl is None or not ctrl.get("found", True) or ctrl.get("actual_value") is None:
             unverified += 1
             findings.append(
@@ -225,10 +246,10 @@ def evaluate_compliance(
         is_compliant, comparison_str = _compare_values(req_val, actual_val, target_name)
 
         if is_compliant:
-            # ── PASS: emit no finding, just increment counter ──
+            # ── PASS: Increment pass count ──
             passed += 1
         else:
-            # ── CONTRADICTION: value found but violates the requirement ──
+            # ── CONTRADICTION: Required control violated ──
             contradictions += 1
             findings.append(
                 ComplianceFinding(
@@ -245,7 +266,7 @@ def evaluate_compliance(
                 )
             )
 
-    # Derive the overall audit status
+    # Derive overall audit status
     if contradictions > 0:
         audit_status = "INCOMPATIBLE"
     elif unverified > 0:

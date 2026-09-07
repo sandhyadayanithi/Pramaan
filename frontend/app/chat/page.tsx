@@ -390,7 +390,67 @@ export default function AuditChatWorkflowPage() {
               </div>
               {collectionNotice && <p className="mt-2 text-xs text-zinc-500">{collectionNotice}</p>}
               <div className="mt-4 space-y-3">
-                {normalizedData.map((ctrl, idx) => {
+                {normalizedData
+                  .filter((ctrl) => {
+                    const CANONICAL_ALIASES: Record<string, string> = {
+                      ADMIN_IDLE_TIMEOUT_MINUTES: 'ADMIN_IDLE_TIMEOUT',
+                      ADMIN_IDLE_TIMEOUT_MINS: 'ADMIN_IDLE_TIMEOUT',
+                      ADMIN_SESSION_TIMEOUT: 'ADMIN_IDLE_TIMEOUT',
+                      IDLE_TIMEOUT_MINUTES: 'ADMIN_IDLE_TIMEOUT',
+                      MIN_PASSWORD_LENGTH: 'PASSWORD_MIN_LENGTH',
+                      PASSWORD_MINIMUM_LENGTH: 'PASSWORD_MIN_LENGTH',
+                      PASSWORD_COMPLEXITY_ENABLED: 'STRONG_PASSWORD_POLICY',
+                      STRONG_PASSWORD_POLICY_ENABLED: 'STRONG_PASSWORD_POLICY',
+                      REMOTE_LOGGING_ENABLED: 'REMOTE_SYSLOG_ENABLED',
+                      SYSLOG_REMOTE_ENABLED: 'REMOTE_SYSLOG_ENABLED',
+                      PERMIT_ROOT_LOGIN: 'ROOT_LOGIN_VIA_SSH',
+                      ROOT_SSH_LOGIN: 'ROOT_LOGIN_VIA_SSH',
+                      ROOT_SSH_LOGIN_ENABLED: 'ROOT_LOGIN_VIA_SSH',
+                      AUTO_UPDATE_ENABLED: 'FIRMWARE_AUTO_UPDATE_ENABLED',
+                      PATCH_AUTO_UPDATE_ENABLED: 'FIRMWARE_AUTO_UPDATE_ENABLED',
+                      CONFIG_CHANGE_LOGGING: 'CONFIGURATION_CHANGE_LOGGING',
+                    };
+
+                    const resolveCanonicalName = (name: string) => {
+                      if (!name) return '';
+                      const key = name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+                      return CANONICAL_ALIASES[key] || key;
+                    };
+
+                    let finding: any = null;
+                    if (complianceResult && complianceResult.findings) {
+                      finding = complianceResult.findings.find((f: any) => {
+                        const fNorm = resolveCanonicalName(f.canonical_name);
+                        const cNorm = resolveCanonicalName(ctrl.canonical_name);
+                        return fNorm === cNorm;
+                      });
+                    }
+
+                    const cNorm = resolveCanonicalName(ctrl.canonical_name);
+                    let devReq: any = undefined;
+                    if (device?.required_configuration) {
+                      for (const [rk, rv] of Object.entries(device.required_configuration)) {
+                        if (resolveCanonicalName(rk) === cNorm) {
+                          devReq = rv;
+                          break;
+                        }
+                      }
+                    }
+
+                    const reqVal = finding ? finding.required_value : (ctrl.required_value ?? devReq);
+                    
+                    if (reqVal === null || reqVal === undefined) return false;
+                    if (typeof reqVal === 'object' && reqVal !== null && 'value' in reqVal) {
+                      const innerVal = reqVal.value;
+                      if (innerVal === null || innerVal === undefined) return false;
+                    }
+                    if (typeof reqVal === 'string') {
+                      const s = reqVal.trim().toLowerCase();
+                      if (['', '-', 'null', 'none', 'n/a', 'undefined'].includes(s)) return false;
+                    }
+                    return true;
+                  })
+                  .map((ctrl, idx) => {
                   let uiStatus = 'PASSED';
                   let uiColorClass = 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
 

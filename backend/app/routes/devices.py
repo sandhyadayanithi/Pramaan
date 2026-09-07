@@ -424,7 +424,14 @@ def collect_device_configuration(device_id: str, db: Session = Depends(get_db)):
     import json
     import platform
 
-    host_os_family = "windows" if sys.platform.startswith("win") else "linux"
+    vendor_lower = (getattr(device, "vendor", "") or "").lower()
+    if any(k in vendor_lower for k in ("linux", "ubuntu", "debian", "rhel", "centos")):
+        host_os_family = "linux"
+    elif "win" in vendor_lower:
+        host_os_family = "windows"
+    else:
+        host_os_family = "windows" if sys.platform.startswith("win") else "linux"
+
     try:
         collector = get_os_collector(host_os_family)
     except ValueError as err:
