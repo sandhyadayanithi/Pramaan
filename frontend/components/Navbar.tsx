@@ -15,7 +15,7 @@ export function Navbar() {
           <span className="font-display text-[17px] font-bold tracking-[0.16em] text-[hsl(var(--primary))]">PRAMAAN</span>
         </a>
         <nav className="hidden items-center gap-8 md:flex" aria-label="Main navigation">
-          <a href="#approach" className="text-[13px] font-semibold text-[hsl(var(--muted-foreground))] transition-colors hover:text-[hsl(var(--primary))]" data-testid="link-approach">Approach</a>
+          <a href="#how-it-works" className="text-[13px] font-semibold text-[hsl(var(--muted-foreground))] transition-colors hover:text-[hsl(var(--primary))]" data-testid="link-approach">Approach</a>
           <a href="#get-started" className="text-[13px] font-semibold text-[hsl(var(--muted-foreground))] transition-colors hover:text-[hsl(var(--primary))]" data-testid="link-get-started">Get started</a>
         </nav>
         <button type="button" onClick={scrollToStart} className="group flex items-center gap-2 rounded-full border border-[hsl(var(--primary)/.18)] bg-[hsl(var(--card)/.5)] px-4 py-2 text-[12px] font-bold text-[hsl(var(--primary))] transition-all hover:border-[hsl(var(--primary)/.45)] hover:bg-[hsl(var(--card))]" data-testid="button-navbar-get-started">
