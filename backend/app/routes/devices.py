@@ -1,5 +1,8 @@
 import logging
 import uuid
+import sys
+import platform
+import json
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -421,27 +424,18 @@ def collect_device_configuration(device_id: str, db: Session = Depends(get_db)):
                 detail=f"Device '{device_id}' not found in database.",
             )
 
-    # 2. Select application-host OS collector to collect actual system configuration
-    import sys
-    import json
-    import platform
-
-    vendor_lower = (getattr(device, "vendor", "") or "").lower()
-    if any(k in vendor_lower for k in ("linux", "ubuntu", "debian", "rhel", "centos")):
-        host_os_family = "linux"
-    elif "win" in vendor_lower:
-        host_os_family = "windows"
-    else:
-        host_os_family = "windows" if sys.platform.startswith("win") else "linux"
-
+    # 2. Select collector to collect actual configuration
     try:
+        collector = get_collector(device.vendor)
+    except ValueError:
+        vendor_lower = (getattr(device, "vendor", "") or "").lower()
+        if any(k in vendor_lower for k in ("linux", "ubuntu", "debian", "rhel", "centos")):
+            host_os_family = "linux"
+        elif "win" in vendor_lower:
+            host_os_family = "windows"
+        else:
+            host_os_family = "windows" if sys.platform.startswith("win") else "linux"
         collector = get_os_collector(host_os_family)
-    except ValueError as err:
-        logger.error(f"Application host OS collector resolution failed: {err}")
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(err),
-        )
 
     # 3. Collect raw ACTUAL system configuration from local application host
     try:

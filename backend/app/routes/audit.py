@@ -1,4 +1,5 @@
 import logging
+import re
 import sys
 import uuid
 from io import BytesIO
@@ -697,13 +698,23 @@ def generate_report(device_id: str, request: ReportRequest, db: Session = Depend
                     item["canonical_name"]: item["actual_value"]
                     for item in evidence_list
                 }
+                netmiko_display_name = _generate_netmiko_display_name(
+                    getattr(device, "vendor", ""),
+                    getattr(device, "device_type", ""),
+                )
+
                 db_device = db.query(Device).filter(Device.device_id == device_id).first()
                 if not db_device:
+                    new_device_id = _generate_netmiko_device_id(
+                        db,
+                        getattr(device, "vendor", ""),
+                        getattr(device, "device_type", ""),
+                    )
                     db_device = Device(
-                        device_id=device_id,
-                        hostname=device.hostname,
+                        device_id=new_device_id,
+                        hostname=netmiko_display_name,
                         vendor=device.vendor,
-                        model=device.model,
+                        model=netmiko_display_name,
                         device_type=device.device_type,
                         required_configuration=required_config,
                         is_connected=True,
@@ -711,14 +722,14 @@ def generate_report(device_id: str, request: ReportRequest, db: Session = Depend
                     db.add(db_device)
                 else:
                     db_device.required_configuration = required_config
-                    db_device.hostname = device.hostname
+                    db_device.hostname = netmiko_display_name
                     db_device.vendor = device.vendor
-                    db_device.model = device.model
+                    db_device.model = netmiko_display_name
                     db_device.device_type = device.device_type
                     db_device.is_connected = True
                 
                 db.commit()
-                logger.info(f"Persisted external device '{device_id}' to PostgreSQL with its normalized configuration.")
+                logger.info(f"Persisted external device '{db_device.device_id}' to PostgreSQL as '{netmiko_display_name}'.")
         except Exception as err:
             logger.error(f"Failed to persist external device '{device_id}' to PostgreSQL: {err}")
             db.rollback()
