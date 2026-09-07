@@ -367,7 +367,7 @@ def test_compliance_engine_consumes_the_evidence_unchanged():
     # ssh_enabled and admin_idle_timeout_minutes match the policy, so they pass silently.
     assert "ssh_enabled" not in findings
     assert "admin_idle_timeout_minutes" not in findings
-    assert result.passed == 4
+    assert result.passed == 5
     assert result.audit_status == "INCOMPATIBLE"
 
 
@@ -498,4 +498,54 @@ def test_linux_device_runs_the_whole_audit_pipeline(os_device_client):
     assert findings["snmp_enabled"]["actual_value"] is False
     assert findings["utm_logging_enabled"]["status"] == "UNVERIFIED"
     assert result["unverified"] == 1
-    assert result["passed"] == 4
+    assert result["passed"] == 5
+
+
+def test_global_compliance_engine_evaluation():
+    """Verify general comparison logic for timeouts, booleans, min/max limits, strings, and missing values."""
+    req_config = {
+        "ADMIN_IDLE_TIMEOUT": 10,
+        "TELNET_ENABLED": False,
+        "SSH_ENABLED": True,
+        "PASSWORD_MIN_LENGTH": 12,
+        "WEAK_PASSWORD_MIN_LENGTH": 12,
+        "SSH_PORT": 22,
+        "UNVERIFIED_CONTROL": True,
+    }
+    norm_config = [
+        {"canonical_name": "ADMIN_IDLE_TIMEOUT", "actual_value": "15m0s", "found": True},
+        {"canonical_name": "TELNET_ENABLED", "actual_value": "true", "found": True},
+        {"canonical_name": "SSH_ENABLED", "actual_value": "active", "found": True},
+        {"canonical_name": "PASSWORD_MIN_LENGTH", "actual_value": 14, "found": True},
+        {"canonical_name": "WEAK_PASSWORD_MIN_LENGTH", "actual_value": 8, "found": True},
+        {"canonical_name": "SSH_PORT", "actual_value": "22", "found": True},
+        {"canonical_name": "UNVERIFIED_CONTROL", "actual_value": None, "found": False},
+    ]
+
+    res = compliance_service.evaluate_compliance("DEV-TEST", req_config, norm_config)
+    findings = {f.canonical_name: f for f in res.findings}
+
+    # ADMIN_IDLE_TIMEOUT 15m0s exceeds required 10 (minutes) -> CONTRADICTION
+    assert findings["ADMIN_IDLE_TIMEOUT"].status == "CONTRADICTION"
+
+    # TELNET_ENABLED actual 'true' violates required False -> CONTRADICTION
+    assert findings["TELNET_ENABLED"].status == "CONTRADICTION"
+
+    # SSH_ENABLED actual 'active' satisfies required True -> PASSED (not in findings)
+    assert "SSH_ENABLED" not in findings
+
+    # PASSWORD_MIN_LENGTH actual 14 satisfies required min 12 -> PASSED (not in findings)
+    assert "PASSWORD_MIN_LENGTH" not in findings
+
+    # WEAK_PASSWORD_MIN_LENGTH actual 8 violates required min 12 -> CONTRADICTION
+    assert findings["WEAK_PASSWORD_MIN_LENGTH"].status == "CONTRADICTION"
+
+    # SSH_PORT actual '22' satisfies required 22 -> PASSED
+    assert "SSH_PORT" not in findings
+
+    # UNVERIFIED_CONTROL missing actual value -> UNVERIFIED
+    assert findings["UNVERIFIED_CONTROL"].status == "UNVERIFIED"
+
+    assert res.passed == 3
+    assert res.contradictions == 3
+    assert res.unverified == 1

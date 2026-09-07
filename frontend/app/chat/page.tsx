@@ -287,39 +287,115 @@ export default function AuditChatWorkflowPage() {
           ) : (
             <div className="rounded-xl border border-emerald-900/30 bg-emerald-950/20 p-6">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-emerald-400">Configuration Normalized</h2>
+                <h2 className="text-lg font-semibold text-emerald-400">Compliance Results</h2>
                 {activeSessionId && (
                   <span className="font-mono text-xs text-zinc-500">Session: {activeSessionId}</span>
                 )}
               </div>
               {collectionNotice && <p className="mt-2 text-xs text-zinc-500">{collectionNotice}</p>}
               <div className="mt-4 space-y-3">
-                {normalizedData.map((ctrl, idx) => (
-                  <div key={idx} className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-3 text-sm">
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="font-mono text-zinc-300 font-medium">{ctrl.canonical_name}</span>
-                      <span className={`px-2 py-0.5 rounded text-xs ${
-                        ctrl.status === 'matched'
-                          ? 'bg-emerald-500/10 text-emerald-400'
-                          : ctrl.status === 'unverified'
-                          ? 'bg-amber-500/10 text-amber-400'
-                          : 'bg-blue-500/10 text-blue-400'
-                      }`}>
-                        {ctrl.status === 'matched'
-                          ? 'Matched'
-                          : ctrl.status === 'unverified'
-                          ? '⚠ Unverified'
-                          : 'New Persisted'}
-                      </span>
+                {normalizedData.map((ctrl, idx) => {
+                  let uiStatus = 'PASSED';
+                  let uiColorClass = 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
+
+                  const CANONICAL_ALIASES: Record<string, string> = {
+                    ADMIN_IDLE_TIMEOUT_MINUTES: 'ADMIN_IDLE_TIMEOUT',
+                    ADMIN_IDLE_TIMEOUT_MINS: 'ADMIN_IDLE_TIMEOUT',
+                    ADMIN_SESSION_TIMEOUT: 'ADMIN_IDLE_TIMEOUT',
+                    IDLE_TIMEOUT_MINUTES: 'ADMIN_IDLE_TIMEOUT',
+                    MIN_PASSWORD_LENGTH: 'PASSWORD_MIN_LENGTH',
+                    PASSWORD_MINIMUM_LENGTH: 'PASSWORD_MIN_LENGTH',
+                    PASSWORD_COMPLEXITY_ENABLED: 'STRONG_PASSWORD_POLICY',
+                    STRONG_PASSWORD_POLICY_ENABLED: 'STRONG_PASSWORD_POLICY',
+                    REMOTE_LOGGING_ENABLED: 'REMOTE_SYSLOG_ENABLED',
+                    SYSLOG_REMOTE_ENABLED: 'REMOTE_SYSLOG_ENABLED',
+                    PERMIT_ROOT_LOGIN: 'ROOT_LOGIN_VIA_SSH',
+                    ROOT_SSH_LOGIN: 'ROOT_LOGIN_VIA_SSH',
+                    ROOT_SSH_LOGIN_ENABLED: 'ROOT_LOGIN_VIA_SSH',
+                    AUTO_UPDATE_ENABLED: 'FIRMWARE_AUTO_UPDATE_ENABLED',
+                    PATCH_AUTO_UPDATE_ENABLED: 'FIRMWARE_AUTO_UPDATE_ENABLED',
+                    CONFIG_CHANGE_LOGGING: 'CONFIGURATION_CHANGE_LOGGING',
+                  };
+
+                  const resolveCanonicalName = (name: string) => {
+                    if (!name) return '';
+                    const key = name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+                    return CANONICAL_ALIASES[key] || key;
+                  };
+
+                  let finding: any = null;
+
+                  if (complianceResult && complianceResult.findings) {
+                    finding = complianceResult.findings.find((f: any) => {
+                      const fNorm = resolveCanonicalName(f.canonical_name);
+                      const cNorm = resolveCanonicalName(ctrl.canonical_name);
+                      return fNorm === cNorm;
+                    });
+                    
+                    if (finding) {
+                      if (finding.status === 'CONTRADICTION') {
+                        uiStatus = 'CONTRADICTION';
+                        uiColorClass = 'bg-rose-500/10 text-rose-400 border border-rose-500/20';
+                      } else if (finding.status === 'UNVERIFIED') {
+                        uiStatus = 'UNVERIFIED';
+                        uiColorClass = 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
+                      } else if (finding.status === 'PASS') {
+                        uiStatus = 'PASSED';
+                        uiColorClass = 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
+                      }
+                    } else if (ctrl.status === 'unverified' || !ctrl.found) {
+                      uiStatus = 'UNVERIFIED';
+                      uiColorClass = 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
+                    }
+                  } else {
+                    if (ctrl.status === 'unverified' || !ctrl.found) {
+                      uiStatus = 'UNVERIFIED';
+                      uiColorClass = 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
+                    }
+                  }
+
+                  // Determine Required Value
+                  let reqVal = finding ? finding.required_value : ctrl.required_value;
+                  const formatVal = (val: any) => {
+                    if (val === null || val === undefined) return '—';
+                    if (typeof val === 'boolean') return String(val);
+                    if (typeof val === 'object') {
+                      if (val.value !== undefined) return String(val.value);
+                      return JSON.stringify(val);
+                    }
+                    return String(val);
+                  };
+
+                  const formattedRequired = formatVal(reqVal);
+
+                  // Determine Actual Value
+                  let actVal = finding ? finding.actual_value : ctrl.actual_value;
+                  const isNotFound = uiStatus === 'UNVERIFIED' || actVal === null || actVal === undefined || ctrl.found === false;
+                  const formattedActual = isNotFound ? 'Not Found' : formatVal(actVal);
+
+                  return (
+                    <div key={idx} className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-3.5 text-sm">
+                      <div className="flex justify-between items-center mb-2.5">
+                        <span className="font-mono text-zinc-200 font-semibold">{ctrl.canonical_name}</span>
+                        <span className={`px-2.5 py-0.5 rounded text-xs font-medium ${uiColorClass}`}>
+                          {uiStatus === 'UNVERIFIED' ? '⚠ UNVERIFIED' : uiStatus}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 text-xs mt-2 font-mono">
+                        <div>
+                          <span className="text-zinc-500 font-sans">Required:</span>{' '}
+                          <span className="text-zinc-200">{formattedRequired}</span>
+                        </div>
+                        <div>
+                          <span className="text-zinc-500 font-sans">Actual:</span>{' '}
+                          <span className={isNotFound ? 'text-amber-400/90 italic font-sans' : 'text-zinc-200'}>
+                            {formattedActual}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 text-zinc-500 mt-2">
-                      <div><span className="text-zinc-400">Value:</span> {ctrl.actual_value !== null && ctrl.actual_value !== undefined ? String(ctrl.actual_value) : '—'}</div>
-                      <div><span className="text-zinc-400">Confidence:</span> {ctrl.match_confidence ? (ctrl.match_confidence * 100).toFixed(0) + '%' : 'N/A'}</div>
-                      <div className="col-span-2 truncate"><span className="text-zinc-400">Source:</span> {ctrl.source_field || '—'}</div>
-                      <div className="col-span-2 text-xs"><span className="text-zinc-400">Meaning:</span> {ctrl.security_meaning || '—'}</div>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
