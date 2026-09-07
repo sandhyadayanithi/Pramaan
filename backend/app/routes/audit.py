@@ -706,6 +706,7 @@ def generate_report(device_id: str, request: ReportRequest, db: Session = Depend
                         model=device.model,
                         device_type=device.device_type,
                         required_configuration=required_config,
+                        is_connected=True,
                     )
                     db.add(db_device)
                 else:
@@ -714,11 +715,23 @@ def generate_report(device_id: str, request: ReportRequest, db: Session = Depend
                     db_device.vendor = device.vendor
                     db_device.model = device.model
                     db_device.device_type = device.device_type
+                    db_device.is_connected = True
                 
                 db.commit()
                 logger.info(f"Persisted external device '{device_id}' to PostgreSQL with its normalized configuration.")
         except Exception as err:
             logger.error(f"Failed to persist external device '{device_id}' to PostgreSQL: {err}")
+            db.rollback()
+    else:
+        # 4. Mark existing standard device in PostgreSQL as is_connected=True after successful APPROVED audit completion
+        try:
+            db_device = db.query(Device).filter(Device.device_id == device_id).first()
+            if db_device:
+                db_device.is_connected = True
+                db.commit()
+                logger.info(f"Updated PostgreSQL device '{device_id}' to is_connected=True after successful APPROVED audit.")
+        except Exception as err:
+            logger.error(f"Failed to update is_connected for device '{device_id}': {err}")
             db.rollback()
 
     # Return as streaming response (file download)
