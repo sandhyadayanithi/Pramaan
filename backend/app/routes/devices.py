@@ -184,6 +184,8 @@ def get_devices(db: Session = Depends(get_db)):
     """
     try:
         devices = db.query(Device).all()
+        for d in devices:
+            logger.info(f"[PRAMAAN-ISCONNECTED-DEBUG] Backend Device | device_id: {d.device_id} | is_connected: {d.is_connected} (type: {type(d.is_connected)})")
     except Exception as db_err:
         logger.warning(
             "PostgreSQL unavailable (%s); serving the built-in standard device catalog.", db_err

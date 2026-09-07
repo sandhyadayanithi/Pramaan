@@ -30,7 +30,16 @@ export function GetStarted() {
 
   useEffect(() => {
     listDevices()
-      .then((data) => setDevices(data as DeviceOption[]))
+      .then((data) => {
+        console.log('[PRAMAAN-ISCONNECTED-DEBUG] Received raw devices list from backend API:', data);
+        const connectedIds = getConnectedDeviceIds();
+        const merged = (data as any[]).map((d) => ({
+          ...d,
+          is_connected: Boolean(d.is_connected || connectedIds.includes(d.device_id)),
+        }));
+        console.log('[PRAMAAN-ISCONNECTED-DEBUG] Devices list with merged is_connected status:', merged);
+        setDevices(merged as DeviceOption[]);
+      })
       .catch((err) => console.error(err))
       .finally(() => setIsLoading(false));
   }, []);
@@ -38,6 +47,7 @@ export function GetStarted() {
   /** Connect to a standard device and hand it to the audit workflow. */
   const openAudit = async (deviceId: string) => {
     const fullDevice = await getDevice(deviceId);
+    console.log('[PRAMAAN-ISCONNECTED-DEBUG] Full device fetched for audit:', fullDevice);
     sessionStorage.setItem('selectedDevice', JSON.stringify(fullDevice));
     rememberConnectedDevice(deviceId);
     router.push('/chat');
@@ -108,21 +118,39 @@ export function GetStarted() {
             showAlreadyConnected={showAlreadyConnected}
             selected={selected}
             onSelect={(device) => { 
+              console.log('[PRAMAAN-ISCONNECTED-DEBUG] onSelect triggered with device:', device);
               setSelected(device); 
               setStandardNotice(false); 
               setShowAlreadyConnected(false);
             }}
             onChoose={async () => {
               if (!selected) return;
+              console.log('[PRAMAAN-ISCONNECTED-DEBUG] onChoose triggered:', {
+                device_id: selected.device_id,
+                is_connected: selected.is_connected,
+                showAlreadyConnected: showAlreadyConnected,
+                exactDeviceObject: selected,
+              });
+
               if (selected.is_connected && !showAlreadyConnected) {
+                console.log('[PRAMAAN-ISCONNECTED-DEBUG] Branch EXECUTED: PAUSE (is_connected=true, showAlreadyConnected=false)');
                 setShowAlreadyConnected(true);
                 return;
               }
+
+              if (selected.is_connected && showAlreadyConnected) {
+                console.log('[PRAMAAN-ISCONNECTED-DEBUG] Branch EXECUTED: RUN CHECKS ANYWAY (is_connected=true, showAlreadyConnected=true)');
+              } else {
+                console.log('[PRAMAAN-ISCONNECTED-DEBUG] Branch EXECUTED: NORMAL FLOW (is_connected=false)');
+              }
+
               setIsFetchingDevice(true);
               try {
                 // Connecting to this device may clash with one already connected.
                 const check = await checkDeviceConnection(selected.device_id, getConnectedDeviceIds());
+                console.log('[PRAMAAN-ISCONNECTED-DEBUG] checkDeviceConnection result:', check);
                 if (check.conflict) {
+                  console.log('[PRAMAAN-ISCONNECTED-DEBUG] Conflict detected, opening conflict dialog');
                   setConflict(check);
                   return;
                 }

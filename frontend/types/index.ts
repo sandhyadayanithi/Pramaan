@@ -56,6 +56,7 @@ export type DeviceDetail = {
   model: string;
   device_type: string;
   required_configuration: Record<string, unknown>;
+  is_connected?: boolean;
   is_external?: boolean;
   lab_key?: string | null;
 };
