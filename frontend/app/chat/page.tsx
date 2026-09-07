@@ -51,7 +51,7 @@ export default function AuditChatWorkflowPage() {
   // Final audit status derived from compliance result or computed locally
   const auditStatus: AuditStatus =
     (complianceResult?.audit_status as AuditStatus) ||
-    (Object.values(decisions).some(d => d.decision === 'reject')
+    (Object.values(decisions).some((d: any) => d?.decision === 'reject')
       ? 'INCOMPATIBLE'
       : unverifiedCount > 0
       ? 'NEEDS_REVIEW'
@@ -94,99 +94,47 @@ export default function AuditChatWorkflowPage() {
       setNormalizedData(normalizeData.normalized_configuration);
 
       // 3. Compliance evaluation — tristate PASS / CONTRADICTION / UNVERIFIED
-      let mappedFindings: AuditFinding[] = [];
-      let compResult = null;
+      const complianceRes = await fetch(`${API_BASE}/api/audit/${device.device_id}/compliance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ normalized_configuration: normalizeData.normalized_configuration }),
+      });
 
-      if (normalizeData.findings && normalizeData.findings.length > 0) {
-        // Backend returned AuditFindingOutput-style findings (pattern-based).
-        // These don't carry complianceStatus — treat them as CONTRADICTION.
-        mappedFindings = normalizeData.findings.map((f: any) => ({
-          ...f,
-          complianceStatus: 'CONTRADICTION' as const,
-        }));
-        compResult = {
-          total_controls: normalizeData.normalized_configuration.length,
-          passed: normalizeData.normalized_configuration.filter((c: any) => c.found && c.status === 'matched').length,
-          contradictions: normalizeData.findings.length,
-          unverified: normalizeData.normalized_configuration.filter((c: any) => !c.found).length,
-          audit_status: normalizeData.normalized_configuration.some((c: any) => !c.found)
-            ? 'NEEDS_REVIEW'
-            : 'APPROVED',
+      if (!complianceRes.ok) throw new Error('Failed to evaluate compliance');
+
+      const compResult = await complianceRes.json();
+
+      const mappedFindings: AuditFinding[] = compResult.findings.map((f: any) => {
+        const isUnverified = f.status === 'UNVERIFIED';
+        return {
+          id: f.finding_id || f.id,
+          canonical_name: f.canonical_name,
+          resourceName: f.canonical_name || f.resourceName || device.device_id,
+          resourceType: device.device_type || 'Router',
+          vendor: device.vendor || 'Unknown',
+          policyControl: f.control_id || 'Unknown',
+          standard: 'Security Baseline',
+          title: f.canonical_name || f.title || 'Unnamed control',
+          detectedIssue: isUnverified
+            ? `${f.canonical_name} could not be verified from the collected configuration.`
+            : `Expected: ${
+                typeof f.required_value === 'object'
+                  ? JSON.stringify(f.required_value)
+                  : f.required_value
+              }, Actual: ${f.actual_value}`,
+          severity: f.severity,
+          riskScore: isUnverified ? 0 : 80,
+          evidenceSnippet: isUnverified ? '' : (f.evidence || f.evidenceSnippet || ''),
+          evidenceLanguage: 'text',
+          aiExplanation: f.description || '',
+          remediationAction: isUnverified
+            ? ''
+            : `Configure setting to match required value. Comparison: ${f.comparison}`,
+          impactAssessment: isUnverified ? '' : 'Non-compliance exposes system to security risks.',
+          complianceStatus: f.status as 'CONTRADICTION' | 'UNVERIFIED',
+          requiredValue: isUnverified ? f.required_value : undefined,
         };
-
-        // Append UNVERIFIED controls synthesized during normalization
-        const unverifiedControls = normalizeData.normalized_configuration.filter(
-          (c: any) => !c.found
-        );
-        for (const ctrl of unverifiedControls) {
-          mappedFindings.push({
-            id: `UNV-${ctrl.canonical_name}`,
-            canonical_name: ctrl.canonical_name,
-            resourceName: device.device_id,
-            resourceType: device.device_type || 'Router',
-            vendor: device.vendor || 'Unknown',
-            policyControl: 'N/A',
-            standard: 'Security Baseline',
-            title: ctrl.canonical_name,
-            detectedIssue: `${ctrl.canonical_name} could not be verified from the collected configuration.`,
-            severity: 'MEDIUM',
-            riskScore: 0,
-            evidenceSnippet: '',
-            evidenceLanguage: 'text',
-            aiExplanation: '',
-            remediationAction: '',
-            impactAssessment: '',
-            complianceStatus: 'UNVERIFIED' as const,
-            requiredValue: ctrl.required_value ?? null,
-          });
-        }
-        if (unverifiedControls.length > 0) {
-          compResult.audit_status = 'NEEDS_REVIEW';
-        }
-      } else {
-        // Compliance engine path — returns proper tristate ComplianceResult
-        const complianceRes = await fetch(`${API_BASE}/api/audit/${device.device_id}/compliance`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ normalized_configuration: normalizeData.normalized_configuration }),
-        });
-
-        if (!complianceRes.ok) throw new Error('Failed to evaluate compliance');
-
-        compResult = await complianceRes.json();
-
-        mappedFindings = compResult.findings.map((f: any) => {
-          const isUnverified = f.status === 'UNVERIFIED';
-          return {
-            id: f.finding_id || f.id,
-            canonical_name: f.canonical_name,
-            resourceName: f.canonical_name || f.resourceName || device.device_id,
-            resourceType: device.device_type || 'Router',
-            vendor: device.vendor || 'Unknown',
-            policyControl: f.control_id || 'Unknown',
-            standard: 'Security Baseline',
-            title: f.canonical_name || f.title || 'Unnamed control',
-            detectedIssue: isUnverified
-              ? `${f.canonical_name} could not be verified from the collected configuration.`
-              : `Expected: ${
-                  typeof f.required_value === 'object'
-                    ? JSON.stringify(f.required_value)
-                    : f.required_value
-                }, Actual: ${f.actual_value}`,
-            severity: f.severity,
-            riskScore: isUnverified ? 0 : 80,
-            evidenceSnippet: isUnverified ? '' : (f.evidence || f.evidenceSnippet || ''),
-            evidenceLanguage: 'text',
-            aiExplanation: f.description || '',
-            remediationAction: isUnverified
-              ? ''
-              : `Configure setting to match required value. Comparison: ${f.comparison}`,
-            impactAssessment: isUnverified ? '' : 'Non-compliance exposes system to security risks.',
-            complianceStatus: f.status as 'CONTRADICTION' | 'UNVERIFIED',
-            requiredValue: isUnverified ? f.required_value : undefined,
-          };
-        });
-      }
+      });
 
       setComplianceResult(compResult);
       setFindings(mappedFindings);
@@ -277,7 +225,7 @@ export default function AuditChatWorkflowPage() {
         audit_status: auditStatus,
         findings: findings,
         decisions: Object.fromEntries(
-          Object.entries(decisions).map(([k, v]) => [k, v.decision])
+          Object.entries(decisions).map(([k, v]: [string, any]) => [k, v?.decision])
         ),
       };
 
