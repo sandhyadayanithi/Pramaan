@@ -23,7 +23,7 @@ from app.schemas.collection import (
     SessionConfigResponse,
     SessionDeletedResponse,
 )
-from app.services.collectors.factory import get_collector
+from app.services.collectors.factory import get_collector, get_os_collector
 from app.services.external_device_service import (
     bind_lab_device,
     collect_external_configuration,
@@ -419,24 +419,53 @@ def collect_device_configuration(device_id: str, db: Session = Depends(get_db)):
                 detail=f"Device '{device_id}' not found in database.",
             )
 
-    # 2. Select vendor collector
+    # 2. Select application-host OS collector to collect actual system configuration
+    import sys
+    import json
+    import platform
+
+    host_os_family = "windows" if sys.platform.startswith("win") else "linux"
     try:
-        collector = get_collector(device.vendor)
+        collector = get_os_collector(host_os_family)
     except ValueError as err:
-        logger.error(f"Collector resolution failed: {err}")
+        logger.error(f"Application host OS collector resolution failed: {err}")
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(err),
         )
 
-    # 3. Collect raw configuration from device/system
+    # 3. Collect raw ACTUAL system configuration from local application host
     try:
         raw_config = collector.collect(device)
+
+        sys_log_lines = []
+        sys_log_lines.append("[PRAMAAN-SYSTEM] ===== APPLICATION HOST COLLECTION =====")
+        sys_log_lines.append(f"[PRAMAAN-SYSTEM] Hostname: {platform.node()}")
+        sys_log_lines.append(f"[PRAMAAN-SYSTEM] OS: {platform.system()}")
+        sys_log_lines.append(f"[PRAMAAN-SYSTEM] OS Version: {platform.platform()}")
+        sys_log_lines.append("[PRAMAAN-SYSTEM] Collection successful: true")
+        sys_log_lines.append("[PRAMAAN-SYSTEM] Raw collected system configuration:")
+        sys_log_lines.append(raw_config.raw_text)
+        sys_log_lines.append("[PRAMAAN-SYSTEM] Extracted system fields:")
+        try:
+            doc = json.loads(raw_config.raw_text)
+            sys_log_lines.append(json.dumps(doc.get("controls", []), indent=2, default=str))
+        except Exception:
+            sys_log_lines.append(json.dumps(raw_config.metadata, indent=2, default=str))
+        sys_log_lines.append("[PRAMAAN-SYSTEM] ===== END SYSTEM COLLECTION =====")
+
+        full_sys_log = "\n".join(sys_log_lines)
+        logger.info(full_sys_log)
+        sys.stdout.write(full_sys_log + "\n")
+        sys.stdout.flush()
     except Exception as err:
-        logger.exception(f"Failed to collect configuration from device {device_id}: {err}")
+        fail_log = f"[PRAMAAN-SYSTEM] COLLECTION FAILED\n[PRAMAAN-SYSTEM] Error: {err}"
+        logger.exception(fail_log)
+        sys.stdout.write(fail_log + "\n")
+        sys.stdout.flush()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Connection or collection failure on device '{device_id}': {str(err)}",
+            detail=f"Connection or collection failure on application host: {str(err)}",
         )
 
     # 4. Generate unique session ID

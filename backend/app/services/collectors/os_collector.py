@@ -71,8 +71,6 @@ def collect_os_evidence(
                     unknown(canonical_name, f"the probe failed on this host ({type(err).__name__}: {err})")
                 )
 
-        # Anything the device policy requires that this OS has no probe for is reported
-        # unknown, so the audit shows it as unverified instead of silently omitting it.
         collected = {resolve_canonical(item.canonical_name) for item in evidence}
         for resolved, policy_key in _required_controls(device).items():
             if resolved not in collected:
@@ -93,6 +91,13 @@ def collect_os_evidence(
             hostname=hostname,
             identity=identity.text[:200] or None,
         )
+    except Exception as err:
+        import sys
+        fail_text = f"[PRAMAAN-SYSTEM] COLLECTION FAILED\n[PRAMAAN-SYSTEM] Error: {err}"
+        logger.error(fail_text)
+        sys.stdout.write(fail_text + "\n")
+        sys.stdout.flush()
+        raise err
     finally:
         runner.close()
 
@@ -101,6 +106,32 @@ def collect_os_evidence(
         "Collected %s/%s controls from %s host '%s' (%s unknown)",
         determined, document["controls_total"], os_family, device_id, document["controls_unknown"],
     )
+
+    import json
+    import platform
+    import sys
+
+    sys_log_lines = []
+    sys_log_lines.append("[PRAMAAN-SYSTEM] ===== APPLICATION HOST COLLECTION =====")
+    sys_log_lines.append(f"[PRAMAAN-SYSTEM] Hostname: {platform.node()}")
+    sys_log_lines.append(f"[PRAMAAN-SYSTEM] OS: {platform.system()}")
+    sys_log_lines.append(f"[PRAMAAN-SYSTEM] OS Version: {platform.platform()}")
+    sys_log_lines.append("[PRAMAAN-SYSTEM] Collection successful: true")
+    sys_log_lines.append("[PRAMAAN-SYSTEM] Raw collected system configuration:")
+    sys_log_lines.append(json.dumps(document, indent=2, default=str))
+    sys_log_lines.append("[PRAMAAN-SYSTEM] Extracted system fields:")
+    for ctrl in document.get("controls", []):
+        sys_log_lines.append(
+            f"[PRAMAAN-SYSTEM]   canonical_name: '{ctrl.get('canonical_name')}' | "
+            f"value: {json.dumps(ctrl.get('value'))} | "
+            f"source_field: '{ctrl.get('source_field')}'"
+        )
+    sys_log_lines.append("[PRAMAAN-SYSTEM] ===== END SYSTEM COLLECTION =====")
+
+    full_sys_log = "\n".join(sys_log_lines)
+    logger.info(full_sys_log)
+    sys.stdout.write(full_sys_log + "\n")
+    sys.stdout.flush()
 
     return RawConfiguration(
         device_id=device_id,

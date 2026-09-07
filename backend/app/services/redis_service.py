@@ -2,7 +2,11 @@ import json
 import logging
 import os
 from typing import Any, Dict, Optional
-import redis
+try:
+    import redis
+except ImportError:
+    redis = None
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -17,21 +21,19 @@ REDIS_PORT = int(os.getenv("REDIS_PORT", 6380))
 REDIS_DB = int(os.getenv("REDIS_DB", 0))
 REDIS_PASSWORD = os.getenv("REDIS_PASSWORD", "pramaan")
 
-_redis_client: Optional[redis.Redis] = None
+_redis_client: Optional[Any] = None
 _memory_store: Dict[str, str] = {}
 
 # Why the last connection attempt failed, for callers that need to explain themselves.
 _last_connect_error: Optional[str] = None
 
 
-def get_redis_client() -> Optional[redis.Redis]:
-    """The shared Redis client, or ``None`` when the server cannot be reached.
-
-    Returning ``None`` is a supported outcome - every caller falls back to the in-process
-    store - so the failure reason is logged at WARNING with the address that was tried.
-    A failed attempt is not cached, so the client recovers once Redis comes back.
-    """
+def get_redis_client() -> Optional[Any]:
+    """The shared Redis client, or ``None`` when the server cannot be reached."""
     global _redis_client, _last_connect_error
+    if redis is None:
+        _last_connect_error = "redis module not installed"
+        return None
     if _redis_client is None:
         try:
             client = redis.Redis(

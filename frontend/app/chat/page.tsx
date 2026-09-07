@@ -60,8 +60,19 @@ export default function AuditChatWorkflowPage() {
     if (!device) return;
     setIsAnalyzing(true);
     setAnalyzeError(null);
+
+    // ── Audit Runtime Diagnostics Log ──
+    console.log('[PRAMAAN-AUDIT] ===== AUDIT START =====');
+    console.log(`[PRAMAAN-AUDIT] Device: ${device.model || device.hostname || device.device_id}`);
+    console.log(`[PRAMAAN-AUDIT] Device ID: ${device.device_id}`);
+    console.log(`[PRAMAAN-AUDIT] Vendor: ${device.vendor || 'N/A'}`);
+    console.log(`[PRAMAAN-AUDIT] Device Type: ${device.device_type || 'N/A'}`);
+    console.log('[PRAMAAN-AUDIT] REQUIRED CONFIGURATION:');
+    console.log('[PRAMAAN-AUDIT]', JSON.stringify(device.required_configuration || {}, null, 2));
+
     try {
       // 1. Collect actual configuration → stored in Redis under session_id
+      console.log('[PRAMAAN-AUDIT] COLLECTION START');
       const collectRes = await fetch(`${API_BASE}/api/devices/${device.device_id}/collect-config`, {
         method: 'POST',
       });
@@ -76,7 +87,11 @@ export default function AuditChatWorkflowPage() {
       setActiveSessionId(sessionId);
       setCollectionNotice(collectData.message ?? null);
 
+      console.log('[PRAMAAN-AUDIT] COLLECTION RESULT:', collectData);
+      console.log(`[PRAMAAN-AUDIT] RAW SYSTEM CONFIGURATION: Session ${sessionId} (${collectData.config_size_bytes || 0} bytes)`);
+
       // 2. Normalize configuration using the session_id from collection
+      console.log('[PRAMAAN-AUDIT] NORMALIZATION START');
       const res = await fetch(`${API_BASE}/api/audit/${device.device_id}/normalize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -86,6 +101,26 @@ export default function AuditChatWorkflowPage() {
       if (!res.ok) throw new Error('Failed to normalize configuration');
       const normalizeData = await res.json();
       setNormalizedData(normalizeData.normalized_configuration);
+
+      // ── System Collector Runtime Diagnostic Log ──
+      console.log('[PRAMAAN-SYSTEM] ===== APPLICATION HOST COLLECTION =====');
+      console.log(`[PRAMAAN-SYSTEM] Hostname: ${collectData.metadata?.hostname || 'Application Host'}`);
+      console.log(`[PRAMAAN-SYSTEM] OS: ${collectData.metadata?.os_family || 'Host OS'}`);
+      console.log(`[PRAMAAN-SYSTEM] OS Version: ${collectData.metadata?.evidence_schema || 'Local System Collector'}`);
+      console.log(`[PRAMAAN-SYSTEM] Collection successful: true`);
+      console.log('[PRAMAAN-SYSTEM] Raw collected system configuration:');
+      console.log(collectData);
+      console.log('[PRAMAAN-SYSTEM] Extracted system fields:');
+      console.log(normalizeData.normalized_configuration);
+      console.log('[PRAMAAN-SYSTEM] ===== END SYSTEM COLLECTION =====');
+
+      console.log('[PRAMAAN-AUDIT] EXTRACTED FIELDS:');
+      console.log('[PRAMAAN-AUDIT]', normalizeData.normalized_configuration);
+
+      console.log('[PRAMAAN-AUDIT] NORMALIZED CONTROLS:');
+      normalizeData.normalized_configuration?.forEach((ctrl: any) => {
+        console.log(`[PRAMAAN-AUDIT] Control: ${ctrl.canonical_name} | Found: ${ctrl.found} | Actual: ${ctrl.actual_value} | SourceField: ${ctrl.source_field}`);
+      });
 
       // 3. Compliance evaluation — tristate PASS / CONTRADICTION / UNVERIFIED
       const complianceRes = await fetch(`${API_BASE}/api/audit/${device.device_id}/compliance`, {
@@ -97,6 +132,66 @@ export default function AuditChatWorkflowPage() {
       if (!complianceRes.ok) throw new Error('Failed to evaluate compliance');
 
       const compResult = await complianceRes.json();
+
+      // Log Compliance Input
+      console.log('[PRAMAAN-AUDIT] COMPLIANCE INPUT:');
+      const reqConfig = device.required_configuration || {};
+      const normConfig: any[] = normalizeData.normalized_configuration || [];
+
+      Object.entries(reqConfig).forEach(([ctrlName, reqVal]) => {
+        const normItem = normConfig.find(
+          (n: any) => n.canonical_name === ctrlName || n.canonical_name?.toUpperCase() === ctrlName.toUpperCase()
+        );
+        const actVal = normItem && normItem.found ? normItem.actual_value : 'NOT_FOUND';
+        console.log(`[PRAMAAN-AUDIT] ${ctrlName} | REQUIRED=${JSON.stringify(reqVal)} | ACTUAL=${JSON.stringify(actVal)}`);
+      });
+
+      // Log Final Result
+      console.log('[PRAMAAN-AUDIT] FINAL RESULT:');
+      Object.entries(reqConfig).forEach(([ctrlName, reqVal]) => {
+        const finding = compResult.findings?.find(
+          (f: any) => f.canonical_name === ctrlName || f.canonical_name?.toUpperCase() === ctrlName.toUpperCase()
+        );
+        const status = finding ? finding.status : 'PASSED';
+        const normItem = normConfig.find(
+          (n: any) => n.canonical_name === ctrlName || n.canonical_name?.toUpperCase() === ctrlName.toUpperCase()
+        );
+        const actVal = finding ? finding.actual_value : (normItem ? normItem.actual_value : null);
+        console.log(`[PRAMAAN-AUDIT] ${ctrlName} | STATUS=${status} | REQUIRED=${JSON.stringify(reqVal)} | ACTUAL=${JSON.stringify(actVal)}`);
+      });
+
+      // Log UNVERIFIED diagnostics
+      const unverifiedFindings = compResult.findings?.filter((f: any) => f.status === 'UNVERIFIED') || [];
+      if (unverifiedFindings.length > 0) {
+        unverifiedFindings.forEach((f: any) => {
+          const ctrlName = f.canonical_name;
+          const reqVal = f.required_value;
+          const normItem = normConfig.find(
+            (n: any) => n.canonical_name === ctrlName || n.canonical_name?.toUpperCase() === ctrlName.toUpperCase()
+          );
+
+          let reason = '';
+          if (!normItem) {
+            reason = 'The application-host collector did not collect the setting (no matched or normalized control found).';
+          } else if (!normItem.found || normItem.actual_value === null) {
+            if (normItem.source_field) {
+              reason = `Extraction identified field ('${normItem.source_field}') but normalization failed to produce a valid actual value.`;
+            } else {
+              reason = 'Collector ran but extraction did not identify setting or dictionary matching failed to map to this control.';
+            }
+          } else {
+            reason = 'The actual value was lost before compliance evaluation.';
+          }
+
+          console.log('[PRAMAAN-AUDIT] UNVERIFIED:');
+          console.log(`[PRAMAAN-AUDIT] Control: ${ctrlName}`);
+          console.log(`[PRAMAAN-AUDIT] Required: ${JSON.stringify(reqVal)}`);
+          console.log(`[PRAMAAN-AUDIT] Actual: ${JSON.stringify(normItem?.actual_value ?? null)}`);
+          console.log(`[PRAMAAN-AUDIT] Reason: ${reason}`);
+        });
+      }
+
+      console.log('[PRAMAAN-AUDIT] ===== AUDIT END =====');
 
       const mappedFindings: AuditFinding[] = compResult.findings.map((f: any) => {
         const isUnverified = f.status === 'UNVERIFIED';
@@ -134,7 +229,9 @@ export default function AuditChatWorkflowPage() {
       setFindings(mappedFindings);
       setIsAnalyzed(true);
     } catch (err) {
-      console.error('Audit analysis failed:', err);
+      console.log('[PRAMAAN-SYSTEM] COLLECTION FAILED');
+      console.log('[PRAMAAN-SYSTEM] Error:', err instanceof Error ? err.message : String(err));
+      console.error('[PRAMAAN-AUDIT] Audit analysis failed:', err);
       setAnalyzeError(err instanceof Error ? err.message : 'Failed to analyze configuration.');
     } finally {
       setIsAnalyzing(false);

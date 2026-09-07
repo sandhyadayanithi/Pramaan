@@ -1,4 +1,5 @@
 import logging
+import sys
 import uuid
 from io import BytesIO
 from typing import List, Dict, Any, Optional, Union
@@ -203,6 +204,168 @@ def generate_compliance_findings(
     return findings
 
 
+def _log_audit_debug_trace(
+    device: Any,
+    required_config: Dict[str, Any],
+    raw_config_text: str,
+    extracted_settings: List[Any],
+    matching_records: List[Dict[str, Any]],
+    normalized_controls: List[NormalizedControl],
+    compliance_result: Any,
+    os_document: Optional[Dict[str, Any]] = None,
+):
+    lines = []
+    lines.append("[PRAMAAN-AUDIT] ===== AUDIT START =====")
+
+    # DEVICE
+    lines.append("DEVICE")
+    lines.append(f"[PRAMAAN-AUDIT] Device ID: {getattr(device, 'device_id', 'N/A')}")
+    lines.append(f"[PRAMAAN-AUDIT] Hostname: {getattr(device, 'hostname', 'N/A')}")
+    lines.append(f"[PRAMAAN-AUDIT] Device Type: {getattr(device, 'device_type', 'N/A')}")
+    lines.append(f"[PRAMAAN-AUDIT] Vendor: {getattr(device, 'vendor', 'N/A')}")
+    lines.append("")
+
+    # REQUIRED CONFIGURATION
+    lines.append("[PRAMAAN-AUDIT] REQUIRED CONFIGURATION:")
+    if required_config:
+        for k, v in required_config.items():
+            lines.append(f"[PRAMAAN-AUDIT] {k}: {v}")
+    else:
+        lines.append("[PRAMAAN-AUDIT] (No required configuration found for this device)")
+    lines.append("")
+
+    # SYSTEM CONFIGURATION COLLECTION
+    lines.append("[PRAMAAN-AUDIT] COLLECTION START")
+    has_raw = bool(raw_config_text and raw_config_text.strip())
+    lines.append(f"[PRAMAAN-AUDIT] COLLECTION RESULT: Succeeded={has_raw}")
+    lines.append("[PRAMAAN-AUDIT] RAW SYSTEM CONFIGURATION:")
+    if has_raw:
+        snippet = raw_config_text[:1200]
+        if len(raw_config_text) > 1200:
+            snippet += f"\n... [truncated remaining {len(raw_config_text) - 1200} bytes]"
+        for line in snippet.splitlines():
+            lines.append(f"[PRAMAAN-AUDIT]   {line}")
+    else:
+        lines.append("[PRAMAAN-AUDIT]   (No raw system configuration text returned)")
+    lines.append("")
+
+    # NORMALIZATION START
+    lines.append("[PRAMAAN-AUDIT] NORMALIZATION START")
+    lines.append("[PRAMAAN-AUDIT] EXTRACTED FIELDS:")
+    if os_document is not None:
+        for ctrl in os_document.get("controls", []):
+            lines.append(
+                f"[PRAMAAN-AUDIT] canonical_name: '{ctrl.get('canonical_name')}' | "
+                f"value: '{ctrl.get('value')}' | "
+                f"source_field: '{ctrl.get('source_field')}'"
+            )
+    elif extracted_settings:
+        for s in extracted_settings:
+            sf = getattr(s, "source_field", None) or (s.get("source_field") if isinstance(s, dict) else "")
+            val = getattr(s, "value", None) if hasattr(s, "value") else (s.get("value") if isinstance(s, dict) else "")
+            sm = getattr(s, "security_meaning", "") if hasattr(s, "security_meaning") else (s.get("security_meaning", "") if isinstance(s, dict) else "")
+            lines.append(f"[PRAMAAN-AUDIT] source_field: '{sf}' | source_value: '{val}' | security_meaning: '{sm}'")
+    else:
+        lines.append("[PRAMAAN-AUDIT] (No fields/settings extracted)")
+
+    lines.append("[PRAMAAN-AUDIT] DICTIONARY MATCHING:")
+    if matching_records:
+        for rec in matching_records:
+            lines.append(
+                f"[PRAMAAN-AUDIT] source_field: '{rec.get('source_field')}' -> "
+                f"matched: '{rec.get('matched_canonical_control')}' | "
+                f"result: {rec.get('matching_result')} | confidence: {rec.get('confidence')}"
+            )
+    else:
+        lines.append("[PRAMAAN-AUDIT] (No dictionary matching performed)")
+
+    lines.append("[PRAMAAN-AUDIT] NORMALIZED CONTROLS:")
+    if normalized_controls:
+        for nc in normalized_controls:
+            lines.append(
+                f"[PRAMAAN-AUDIT] canonical_name: {nc.canonical_name} | "
+                f"actual_value: {nc.actual_value} | found: {nc.found} | "
+                f"source_field: {nc.source_field}"
+            )
+    else:
+        lines.append("[PRAMAAN-AUDIT] (No normalized actual controls)")
+    lines.append("")
+
+    # UNVERIFIED CONTROLS
+    unverified_findings = [f for f in compliance_result.findings if f.status == "UNVERIFIED"]
+    if unverified_findings:
+        normalized_map = {
+            os_evidence.resolve_canonical(nc.canonical_name): nc
+            for nc in normalized_controls
+        }
+        raw_text_lower = (raw_config_text or "").lower()
+
+        for f in unverified_findings:
+            cname = f.canonical_name
+            req_v = f.required_value
+            resolved_cname = os_evidence.resolve_canonical(cname)
+            nc = normalized_map.get(resolved_cname)
+
+            keywords = [w.lower() for w in resolved_cname.split("_") if len(w) > 2]
+            found_in_raw = any(kw in raw_text_lower for kw in keywords)
+
+            matching_extracted = None
+            if extracted_settings:
+                for s in extracted_settings:
+                    sf = (getattr(s, "source_field", None) or (s.get("source_field") if isinstance(s, dict) else "")) or ""
+                    sm = (getattr(s, "security_meaning", None) or (s.get("security_meaning") if isinstance(s, dict) else "")) or ""
+                    if any(kw in sf.lower() or kw in sm.lower() for kw in keywords):
+                        matching_extracted = s
+                        break
+
+            if nc and nc.found and nc.actual_value is None:
+                reason_str = f"Normalization failed to produce an actual value for canonical control '{cname}' (source: {nc.source_field})."
+            elif matching_extracted:
+                sf_name = getattr(matching_extracted, "source_field", None) or matching_extracted.get("source_field")
+                reason_str = f"Extraction identified field ('{sf_name}') but dictionary matching failed to map to canonical control '{cname}'."
+            elif found_in_raw:
+                reason_str = f"Collector collected raw system setting text, but extraction did not identify control '{cname}'."
+            else:
+                reason_str = f"The application-host collector did not collect setting for '{cname}'."
+
+            lines.append("[PRAMAAN-AUDIT] UNVERIFIED:")
+            lines.append(f"[PRAMAAN-AUDIT] Control: {cname}")
+            lines.append(f"[PRAMAAN-AUDIT] Required: {req_v}")
+            lines.append(f"[PRAMAAN-AUDIT] Actual: None")
+            lines.append(f"[PRAMAAN-AUDIT] Reason: {reason_str}")
+            lines.append("")
+
+    # COMPLIANCE INPUT
+    lines.append("[PRAMAAN-AUDIT] COMPLIANCE INPUT:")
+    for k, req_v in required_config.items():
+        resolved_k = os_evidence.resolve_canonical(k)
+        matched_nc = next((nc for nc in normalized_controls if os_evidence.resolve_canonical(nc.canonical_name) == resolved_k), None)
+        act_v = matched_nc.actual_value if (matched_nc and matched_nc.found) else "NOT_FOUND"
+        lines.append(f"[PRAMAAN-AUDIT] {k} | REQUIRED={req_v} | ACTUAL={act_v}")
+    lines.append("")
+
+    # FINAL RESULT
+    lines.append("[PRAMAAN-AUDIT] FINAL RESULT:")
+    for k, req_v in required_config.items():
+        resolved_k = os_evidence.resolve_canonical(k)
+        finding = next((f for f in compliance_result.findings if os_evidence.resolve_canonical(f.canonical_name) == resolved_k), None)
+        if finding:
+            status = finding.status
+            act_v = finding.actual_value
+        else:
+            status = "PASSED"
+            matched_nc = next((nc for nc in normalized_controls if os_evidence.resolve_canonical(nc.canonical_name) == resolved_k), None)
+            act_v = matched_nc.actual_value if matched_nc else None
+        lines.append(f"[PRAMAAN-AUDIT] {k} | REQUIRED={req_v} | ACTUAL={act_v} | STATUS={status}")
+
+    lines.append("\n[PRAMAAN-AUDIT] ===== AUDIT END =====\n")
+
+    full_text = "\n".join(lines)
+    logger.info(full_text)
+    sys.stdout.write(full_text + "\n")
+    sys.stdout.flush()
+
+
 @router.post("/audit/{device_id}/normalize", response_model=NormalizeResponse)
 def normalize_configuration(
     device_id: str,
@@ -242,20 +405,22 @@ def normalize_configuration(
     required_config: Dict[str, Any] = getattr(device, "required_configuration", None) or {}
 
     normalized_controls: List[NormalizedControl] = []
+    matching_records: List[Dict[str, Any]] = []
 
     # 3. Turn the collected configuration into canonical controls.
-    #
-    #    A Linux or Windows host is collected as structured evidence: the OS collector
-    #    has already read each control off the live system, so its actual values are
-    #    canonical and only need mapping onto the device policy's control names. A
-    #    network device is collected as CLI text and keeps the Claude extraction plus
-    #    fuzzy-matching path below — `extracted_settings` stays empty for the OS path,
-    #    which leaves steps 4 and 5 untouched.
     os_document = os_evidence.parse_document(actual_config_text)
 
     if os_document is not None:
         normalized_controls = os_evidence.normalize_os_evidence(os_document, required_config, db)
         extracted_settings = []
+        for ctrl in os_document.get("controls", []):
+            matching_records.append({
+                "source_field": ctrl.get("source_field", "OS Collector"),
+                "source_value": ctrl.get("value"),
+                "matched_canonical_control": ctrl.get("canonical_name"),
+                "matching_result": "DIRECT_OS_MAPPING" if ctrl.get("value") is not None else "OS_CONTROL_NOT_FOUND",
+                "confidence": 1.0 if ctrl.get("value") is not None else 0.0,
+            })
         logger.info(
             "Device '%s' was collected as %s OS evidence: %s of %s controls determined on the host.",
             device_id,
@@ -283,6 +448,13 @@ def normalize_configuration(
                 f"Matched '{setting.source_field}' to existing control "
                 f"'{control.canonical_name}' (Confidence: {match_result['confidence']})."
             )
+            matching_records.append({
+                "source_field": setting.source_field,
+                "source_value": setting.value,
+                "matched_canonical_control": control.canonical_name,
+                "matching_result": "MATCHED",
+                "confidence": match_result["confidence"],
+            })
             normalized_controls.append(
                 NormalizedControl(
                     control_id=control.control_id,
@@ -305,8 +477,6 @@ def normalize_configuration(
 
             persisted_control: Optional[SecurityControl] = None
             try:
-                # Guard: check whether the canonical_name already exists (e.g. from a
-                # previous audit run) before attempting an insert.
                 existing = (
                     db.query(SecurityControl)
                     .filter(SecurityControl.canonical_name == proposed_canonical_name)
@@ -314,7 +484,6 @@ def normalize_configuration(
                 )
 
                 if existing:
-                    # Reuse the pre-existing row — no duplicate insert needed.
                     persisted_control = existing
                     logger.info(
                         f"Claude proposed '{proposed_canonical_name}' which already exists "
@@ -338,7 +507,6 @@ def normalize_configuration(
                         f"setting '{setting.source_field}'."
                     )
             except Exception as db_err:
-                # DB failure must not abort the whole normalization run.
                 logger.error(
                     f"Failed to persist proposed control '{proposed_canonical_name}': {db_err}. "
                     "Continuing with transient proposal."
@@ -351,6 +519,14 @@ def normalize_configuration(
                 if os_evidence.resolve_canonical(rk) == resolved_prop:
                     req_val_prop = rv
                     break
+
+            matching_records.append({
+                "source_field": setting.source_field,
+                "source_value": setting.value,
+                "matched_canonical_control": proposed_canonical_name,
+                "matching_result": "PROPOSED_NEW_CONTROL",
+                "confidence": match_result["confidence"],
+            })
 
             if persisted_control:
                 normalized_controls.append(
@@ -368,7 +544,6 @@ def normalize_configuration(
                     )
                 )
             else:
-                # Graceful degradation: persist failed, use transient proposal.
                 normalized_controls.append(
                     NormalizedControl(
                         canonical_name=proposed_canonical_name,
@@ -384,7 +559,6 @@ def normalize_configuration(
                 )
 
     # 6. Synthesize UNVERIFIED controls for required controls that had no extracted match.
-    #    The keys of required_config are the canonical names the device policy demands.
     matched_canonical_names = {
         os_evidence.resolve_canonical(nc.canonical_name) for nc in normalized_controls if nc.found
     }
@@ -430,16 +604,30 @@ def normalize_configuration(
                 ttl_seconds=3600,
             )
         except Exception as redis_err:
-            # Evidence storage failure must not abort normalization.
             logger.warning(f"Could not store normalized evidence in Redis: {redis_err}")
 
     # 8. Compare actual normalized configuration against required configuration to produce findings.
-    #    The pattern findings below read a network CLI configuration; an OS host has none,
-    #    and its controls go straight to the compliance engine instead.
     findings = (
         []
         if os_document is not None
         else generate_compliance_findings(device, normalized_controls, actual_config_text)
+    )
+
+    # 9. Trigger comprehensive Audit Debug Logging trace
+    comp_eval_result = compliance_service.evaluate_compliance(
+        device_id=device_id,
+        required_config=required_config,
+        normalized_config=[nc.dict() for nc in normalized_controls],
+    )
+    _log_audit_debug_trace(
+        device=device,
+        required_config=required_config,
+        raw_config_text=actual_config_text,
+        extracted_settings=extracted_settings,
+        matching_records=matching_records,
+        normalized_controls=normalized_controls,
+        compliance_result=comp_eval_result,
+        os_document=os_document,
     )
 
     return NormalizeResponse(
