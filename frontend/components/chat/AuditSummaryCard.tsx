@@ -35,9 +35,17 @@ export function AuditSummaryCard({
   const unverified = unverifiedCount;
   const totalFindings = accepted + rejected + unverified;
 
-  const isApproved = auditStatus === 'APPROVED';
-  const isNeedsReview = auditStatus === 'NEEDS_REVIEW';
-  const isIncompatible = auditStatus === 'INCOMPATIBLE';
+  // Final summary status priority: REJECTED > UNVERIFIED > APPROVED
+  const finalAuditStatus: AuditStatus =
+    rejected > 0
+      ? 'INCOMPATIBLE'
+      : unverified > 0
+      ? 'NEEDS_REVIEW'
+      : 'APPROVED';
+
+  const isApproved = finalAuditStatus === 'APPROVED';
+  const isNeedsReview = finalAuditStatus === 'NEEDS_REVIEW';
+  const isIncompatible = finalAuditStatus === 'INCOMPATIBLE';
 
   const statusConfig = {
     APPROVED: {
@@ -60,11 +68,11 @@ export function AuditSummaryCard({
       border: 'border-amber-500/30',
       bg: 'bg-amber-500/10',
       text: 'text-amber-400',
-      label: 'NEEDS REVIEW',
+      label: 'AUDIT REQUIRES REVIEW',
       icon: <AlertTriangle size={16} />,
-      description: `${unverifiedCount} required control${unverifiedCount !== 1 ? 's' : ''} could not be verified from the collected configuration. Manual review is required.`,
+      description: 'Some required security controls could not be verified because they were not found in the collected system configuration.',
     },
-  }[auditStatus];
+  }[finalAuditStatus];
 
   return (
     <div
@@ -154,7 +162,7 @@ export function AuditSummaryCard({
         {/* UNVERIFIED LIST IF NEEDS_REVIEW */}
         {isNeedsReview && (
           <div className="mt-4 text-left border-t border-amber-500/20 pt-4">
-            <div className="text-xs font-bold mb-2">Unverified Controls:</div>
+            <div className="text-xs font-bold mb-2">Unverified Requirements ({unverified}):</div>
             <ul className="text-xs space-y-2">
               {findings
                 .filter(f => f.complianceStatus === 'UNVERIFIED')

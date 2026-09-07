@@ -48,14 +48,13 @@ export default function AuditChatWorkflowPage() {
   // Audit is complete once all contradiction findings have been decided
   const isAuditComplete = currentIndex >= contradictionFindings.length;
 
-  // Final audit status derived from compliance result or computed locally
+  // Final audit status derived from decisions priority: REJECTED > UNVERIFIED > APPROVED
   const auditStatus: AuditStatus =
-    (complianceResult?.audit_status as AuditStatus) ||
-    (Object.values(decisions).some((d: any) => d?.decision === 'reject')
+    Object.values(decisions).some((d: any) => d?.decision === 'reject')
       ? 'INCOMPATIBLE'
       : unverifiedCount > 0
       ? 'NEEDS_REVIEW'
-      : 'APPROVED');
+      : 'APPROVED';
 
   const handleAnalyze = async () => {
     if (!device) return;
