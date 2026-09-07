@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, ExternalLink, Sparkles, Unplug } from 'lucide-react';
+import { ArrowRight, Check, ExternalLink, Sparkles, Unplug } from 'lucide-react';
 import { ConnectionConflictDialog } from '@/components/ConnectionConflictDialog';
 import { DeviceModal } from '@/components/DeviceModal';
 import { DeviceSelector, type DeviceOption } from '@/components/DeviceSelector';
@@ -32,13 +32,12 @@ export function GetStarted() {
     listDevices()
       .then((data) => {
         console.log('[PRAMAAN-ISCONNECTED-DEBUG] Received raw devices list from backend API:', data);
-        const connectedIds = getConnectedDeviceIds();
-        const merged = (data as any[]).map((d) => ({
+        const mapped = (data as any[]).map((d) => ({
           ...d,
-          is_connected: Boolean(d.is_connected || connectedIds.includes(d.device_id)),
+          is_connected: Boolean(d.is_connected),
         }));
-        console.log('[PRAMAAN-ISCONNECTED-DEBUG] Devices list with merged is_connected status:', merged);
-        setDevices(merged as DeviceOption[]);
+        console.log('[PRAMAAN-ISCONNECTED-DEBUG] Devices list with actual is_connected status:', mapped);
+        setDevices(mapped as DeviceOption[]);
       })
       .catch((err) => console.error(err))
       .finally(() => setIsLoading(false));
@@ -51,6 +50,28 @@ export function GetStarted() {
     sessionStorage.setItem('selectedDevice', JSON.stringify(fullDevice));
     rememberConnectedDevice(deviceId);
     router.push('/chat');
+  };
+
+  /** Trigger workflow from Connected Devices section. */
+  const handleRunChecksForConnectedDevice = async (device: DeviceOption) => {
+    console.log('[PRAMAAN-ISCONNECTED-DEBUG] Connected Devices section: Run Checks triggered for:', device);
+    setSelected(device);
+    setShowAlreadyConnected(true);
+    setIsFetchingDevice(true);
+    try {
+      const check = await checkDeviceConnection(device.device_id, getConnectedDeviceIds());
+      console.log('[PRAMAAN-ISCONNECTED-DEBUG] checkDeviceConnection result:', check);
+      if (check.conflict) {
+        setConflict(check);
+        return;
+      }
+      await openAudit(device.device_id);
+    } catch (err) {
+      console.error(err);
+      setStandardNotice(true);
+    } finally {
+      setIsFetchingDevice(false);
+    }
   };
 
   /** Y - the recommended device's configuration coexists with the live connection. */
@@ -191,6 +212,71 @@ export function GetStarted() {
           </div>
           <div className="mt-4 flex items-start gap-2 rounded-[10px] bg-[hsl(var(--accent)/.18)] px-3.5 py-3 text-[12px] font-semibold leading-5 text-[hsl(var(--primary))]" data-testid="status-external-supported"><Sparkles size={15} className="mt-0.5 shrink-0" /> Pramaan connects over SSH, pulls the live running configuration, and evaluates it against the security dictionary — the same pipeline as a standard device.</div>
         </div>
+
+        {/* Connected Devices Section */}
+        <div className="rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] p-5 shadow-[var(--shadow-sm)] sm:p-7 lg:col-start-2" data-testid="section-connected-devices">
+          <div className="mb-4 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <span className="relative flex size-2.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex size-2.5 rounded-full bg-emerald-500"></span>
+              </span>
+              <div className="font-display text-[16px] font-bold text-[hsl(var(--primary))]">Connected Devices</div>
+            </div>
+            <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+              {devices.filter((d) => d.is_connected).length} Connected
+            </span>
+          </div>
+          <p className="mb-5 text-[12px] leading-5 text-[hsl(var(--muted-foreground))]">
+            Active devices with established baseline connections. Click to run automated compliance checks.
+          </p>
+
+          {devices.filter((d) => d.is_connected).length === 0 ? (
+            <div className="rounded-[12px] border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--accent)/.04)] p-6 text-center text-[12px] text-[hsl(var(--muted-foreground))]">
+              No connected devices yet. Successfully audit a standard or external device to establish a baseline connection.
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {devices
+                .filter((d) => d.is_connected)
+                .map((device) => (
+                  <div
+                    key={device.device_id}
+                    className="flex flex-col justify-between rounded-[14px] border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4 transition-all hover:border-[hsl(var(--primary)/.4)] hover:shadow-sm"
+                    data-testid={`connected-device-card-${device.device_id}`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] font-bold text-[hsl(var(--primary))] truncate">
+                          {device.hostname || device.device_id}
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                          <span className="size-1.5 rounded-full bg-emerald-500" />
+                          Connected
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[12px] font-semibold text-[hsl(var(--primary))]">
+                        {device.vendor} {device.model}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
+                        ID: {device.device_id} • Type: {device.device_type}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isLoading || isFetchingDevice}
+                      onClick={() => handleRunChecksForConnectedDevice(device)}
+                      className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-full bg-[hsl(var(--primary))] px-3.5 py-2 text-[11px] font-bold text-[hsl(var(--primary-foreground))] transition-all hover:-translate-y-0.5 hover:bg-[hsl(184_44%_20%)] disabled:opacity-50"
+                      data-testid={`button-run-checks-${device.device_id}`}
+                    >
+                      Run Checks
+                      <ArrowRight size={13} />
+                    </button>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
       </div>
       {successId && <div className="fixed bottom-5 right-5 z-30 flex max-w-[340px] items-start gap-3 rounded-[13px] border border-[hsl(var(--accent)/.45)] bg-[hsl(var(--primary))] px-4 py-3.5 text-[hsl(var(--primary-foreground))] shadow-[0_18px_45px_hsl(184_44%_14%/.25)]" role="status" data-testid="status-device-success"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-[hsl(var(--accent))] text-[hsl(var(--primary))]"><Check size={14} strokeWidth={3} /></span><div><div className="text-[12px] font-bold">Device added successfully</div><div className="mt-1 font-mono text-[10px] text-[hsl(var(--primary-foreground)/.6)]">{successId} is ready for review.</div></div></div>}
       <ConnectionConflictDialog
@@ -204,4 +290,4 @@ export function GetStarted() {
       <DeviceModal open={modalOpen} mode={modalMode} standardDevice={modalMode === 'standard' && selected ? { name: selected.model, vendor: selected.vendor } : null} onClose={() => setModalOpen(false)} onSuccess={handleSuccess} />
     </section>
   );
-}
+}
