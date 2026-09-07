@@ -207,15 +207,17 @@ export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: 
 
   return (
     <div className="fixed inset-0 z-40 grid place-items-center bg-[hsl(var(--primary)/.47)] p-4 backdrop-blur-[5px]" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-labelledby="device-modal-title" className="w-full max-w-[510px] overflow-hidden rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] shadow-[0_30px_90px_hsl(184_44%_14%/.28)]">
-        <div className="flex items-start justify-between border-b border-[hsl(var(--border))] px-6 py-5 sm:px-8">
+      <div role="dialog" aria-modal="true" aria-labelledby="device-modal-title" className="flex w-full max-w-[510px] flex-col rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] shadow-[0_30px_90px_hsl(184_44%_14%/.28)]" style={{ maxHeight: '95dvh' }}>
+        <div className="flex shrink-0 items-start justify-between border-b border-[hsl(var(--border))] px-6 py-5 sm:px-8">
           <div>
             <div className="eyebrow mb-2 text-[hsl(var(--muted-foreground))]">{stage === 'discovery' ? 'device registry / discovery' : 'device registry / intake'}</div>
             <h2 id="device-modal-title" className="font-display text-2xl font-bold tracking-[-.04em] text-[hsl(var(--primary))]">{stage === 'discovery' ? 'Nearby devices' : isExternal ? 'Configure external device' : 'Add a device'}</h2>
             <p className="mt-1.5 text-[13px] text-[hsl(var(--muted-foreground))]">{stage === 'discovery' ? 'Pramaan scanned for the network device matching these details.' : isExternal ? 'Add the details for the network device you want to connect.' : 'Register the endpoint that Pramaan should understand first.'}</p>
           </div>
-          <button type="button" onClick={onClose} className="grid size-8 place-items-center rounded-full text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--primary))]" aria-label="Close dialog" data-testid="button-close-device-modal"><X size={17} /></button>
+          <button type="button" onClick={onClose} className="grid size-8 shrink-0 place-items-center rounded-full text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--primary))]" aria-label="Close dialog" data-testid="button-close-device-modal"><X size={17} /></button>
         </div>
+
+        <div className="min-h-0 overflow-y-auto">
 
         {stage === 'form' ? (
           <form onSubmit={(e) => submit(e)} className="space-y-5 px-6 py-6 sm:px-8">
@@ -346,6 +348,7 @@ export function DeviceModal({ open, mode, standardDevice, onClose, onSuccess }: 
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

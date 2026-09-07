@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, ExternalLink, Shield, Sparkles, Unplug } from 'lucide-react';
+import { Check, ExternalLink, Sparkles, Unplug } from 'lucide-react';
 import { ConnectionConflictDialog } from '@/components/ConnectionConflictDialog';
 import { DeviceModal } from '@/components/DeviceModal';
 import { DeviceSelector, type DeviceOption } from '@/components/DeviceSelector';
@@ -95,10 +95,7 @@ export function GetStarted() {
           <div className="eyebrow mb-5 flex items-center gap-2"><span className="size-1.5 rounded-full bg-[hsl(var(--accent-foreground))]" /> Start with one device</div>
           <h2 className="font-display text-[clamp(2.4rem,4vw,4rem)] font-bold leading-[.97] tracking-[-.065em] text-[hsl(var(--primary))]">Make your first<br /><span className="text-[hsl(var(--muted-foreground)/.48)]">control visible.</span></h2>
           <p className="mt-6 max-w-[350px] text-[14px] leading-6 text-[hsl(var(--muted-foreground))]">Choose a standard device — a pre-configured reference device that defines your security baseline. Pramaan keeps the first move small, specific, and fully traceable.</p>
-          <div className="mt-9 flex items-center gap-3 border-t border-[hsl(var(--border))] pt-5">
-            <div className="grid size-9 place-items-center rounded-full bg-[hsl(var(--accent)/.25)] text-[hsl(var(--primary))]"><Shield size={16} /></div>
-            <div><div className="font-mono text-[10px] uppercase tracking-wider text-[hsl(var(--primary))]">private by default</div><div className="mt-1 text-[11px] text-[hsl(var(--muted-foreground))]">No credentials required to get started.</div></div>
-          </div>
+
         </div>
         <div className="rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] p-5 shadow-[var(--shadow-sm)] sm:p-7">
           <div className="mb-6 flex items-center justify-between">
