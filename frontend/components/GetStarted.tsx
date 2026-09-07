@@ -130,8 +130,7 @@ export function GetStarted() {
         </div>
         <div className="rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] p-5 shadow-[var(--shadow-sm)] sm:p-7">
           <div className="mb-6 flex items-center justify-between">
-            <div><div className="font-display text-[16px] font-bold text-[hsl(var(--primary))]">Select a standard device</div><div className="mt-1 text-[12px] text-[hsl(var(--muted-foreground))]">A reference device that defines your security baseline.</div></div>
-            <span className="font-mono text-[10px] text-[hsl(var(--muted-foreground))]">01 / 02</span>
+            <div><div className="font-display text-[16px] font-bold text-[hsl(var(--primary))]">Select a standard device</div><div className="mt-1 text-[12px] text-[hsl(var(--muted-foreground))]">Choose the pre-configured device you want to connect.</div></div>
           </div>
           <DeviceSelector
             devices={devices}
@@ -203,14 +202,14 @@ export function GetStarted() {
               <span className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-[hsl(var(--accent))] text-[hsl(var(--primary))]"><ExternalLink size={17} /></span>
               <div>
                 <div className="font-display text-[16px] font-bold text-[hsl(var(--primary))]">Audit an External Device</div>
-                <p className="mt-1.5 max-w-[480px] text-[12px] leading-5 text-[hsl(var(--muted-foreground))]">Have your own network device? Connect a live network device you own — Pramaan pulls its configuration over SSH and audits it against the same security policy.</p>
+                <p className="mt-1.5 max-w-[480px] text-[12px] leading-5 text-[hsl(var(--muted-foreground))]">Have your own network device? Connect a live network device you own.</p>
               </div>
             </div>
             <button type="button" onClick={() => { setModalMode('external'); setModalOpen(true); }} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-[hsl(var(--primary)/.2)] bg-[hsl(var(--card)/.55)] px-4 py-2.5 text-[11px] font-bold text-[hsl(var(--primary))] transition-all hover:-translate-y-0.5 hover:bg-[hsl(var(--card))]" data-testid="button-configure-external">
               Add External Device
             </button>
           </div>
-          <div className="mt-4 flex items-start gap-2 rounded-[10px] bg-[hsl(var(--accent)/.18)] px-3.5 py-3 text-[12px] font-semibold leading-5 text-[hsl(var(--primary))]" data-testid="status-external-supported"><Sparkles size={15} className="mt-0.5 shrink-0" /> Pramaan connects over SSH, pulls the live running configuration, and evaluates it against the security dictionary — the same pipeline as a standard device.</div>
+          <div className="mt-4 flex items-start gap-2 rounded-[10px] bg-[hsl(var(--accent)/.18)] px-3.5 py-3 text-[12px] font-semibold leading-5 text-[hsl(var(--primary))]" data-testid="status-external-supported"><Sparkles size={15} className="mt-0.5 shrink-0" /> Pramaan uses Netmiko to connect to the external device, pull its live running configuration, and evaluate it against the same security policy.</div>
         </div>
 
         {/* Connected Devices Section */}
@@ -290,4 +289,4 @@ export function GetStarted() {
       <DeviceModal open={modalOpen} mode={modalMode} standardDevice={modalMode === 'standard' && selected ? { name: selected.model, vendor: selected.vendor } : null} onClose={() => setModalOpen(false)} onSuccess={handleSuccess} />
     </section>
   );
-}
+}
