@@ -364,9 +364,9 @@ def test_compliance_engine_consumes_the_evidence_unchanged():
     assert findings["utm_logging_enabled"].actual_value is None
     assert findings["utm_logging_enabled"].required_value is True
 
-    # ssh_enabled and admin_idle_timeout_minutes match the policy, so they pass silently.
-    assert "ssh_enabled" not in findings
-    assert "admin_idle_timeout_minutes" not in findings
+    # ssh_enabled and admin_idle_timeout_minutes match the policy, so they have status PASSED.
+    assert findings["ssh_enabled"].status in ("PASS", "PASSED")
+    assert findings["admin_idle_timeout_minutes"].status in ("PASS", "PASSED")
     assert result.passed == 5
     assert result.audit_status == "INCOMPATIBLE"
 
@@ -531,17 +531,17 @@ def test_global_compliance_engine_evaluation():
     # TELNET_ENABLED actual 'true' violates required False -> CONTRADICTION
     assert findings["TELNET_ENABLED"].status == "CONTRADICTION"
 
-    # SSH_ENABLED actual 'active' satisfies required True -> PASSED (not in findings)
-    assert "SSH_ENABLED" not in findings
+    # SSH_ENABLED actual 'active' satisfies required True -> PASSED
+    assert findings["SSH_ENABLED"].status in ("PASS", "PASSED")
 
-    # PASSWORD_MIN_LENGTH actual 14 satisfies required min 12 -> PASSED (not in findings)
-    assert "PASSWORD_MIN_LENGTH" not in findings
+    # PASSWORD_MIN_LENGTH actual 14 satisfies required min 12 -> PASSED
+    assert findings["PASSWORD_MIN_LENGTH"].status in ("PASS", "PASSED")
 
     # WEAK_PASSWORD_MIN_LENGTH actual 8 violates required min 12 -> CONTRADICTION
     assert findings["WEAK_PASSWORD_MIN_LENGTH"].status == "CONTRADICTION"
 
     # SSH_PORT actual '22' satisfies required 22 -> PASSED
-    assert "SSH_PORT" not in findings
+    assert findings["SSH_PORT"].status in ("PASS", "PASSED")
 
     # UNVERIFIED_CONTROL missing actual value -> UNVERIFIED
     assert findings["UNVERIFIED_CONTROL"].status == "UNVERIFIED"

@@ -12,8 +12,8 @@ class ComplianceFinding(BaseModel):
     comparison: str
     severity: str
     evidence: str
-    # Tristate: PASS is emitted only for summary; contradictions and unverified get their own entries
-    status: Literal["PASS", "CONTRADICTION", "UNVERIFIED"]
+    # Tristate: PASS/PASSED for summary; contradictions and unverified get their own entries
+    status: Literal["PASS", "PASSED", "CONTRADICTION", "UNVERIFIED"]
 
 
 class ComplianceResult(BaseModel):

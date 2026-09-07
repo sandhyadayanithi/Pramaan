@@ -189,41 +189,45 @@ def evaluate_compliance(
 ) -> ComplianceResult:
     """Evaluate compliance driven strictly by valid REQUIRED configuration items.
 
-    PASS          — required control exists, actual value found, and satisfies requirement.
+    PASSED        — required control exists, actual value found, and satisfies requirement.
     CONTRADICTION — required control exists, actual value found, but violates requirement.
     UNVERIFIED    — required control exists, but actual configuration does not contain it.
 
     Controls present only in ACTUAL but absent in REQUIRED are completely ignored.
     Controls with null, empty, or '-' in REQUIRED are treated as no requirement and omitted.
+    Each canonical control appears AT MOST ONCE in the final compliance result.
+    Summary counts are derived directly from the final findings array.
     """
     findings: List[ComplianceFinding] = []
-    passed = 0
-    contradictions = 0
-    unverified = 0
 
-    # 1. Filter required_config for valid requirements only
-    valid_required = {
-        k: v for k, v in (required_config or {}).items()
-        if _is_valid_requirement(v)
-    }
-    total_controls = len(valid_required)
+    # 1. Filter and deduplicate required_config by resolved canonical name
+    valid_required: Dict[str, Tuple[str, Any]] = {}
+    for k, v in (required_config or {}).items():
+        if _is_valid_requirement(v):
+            resolved = resolve_canonical(k)
+            if resolved not in valid_required:
+                valid_required[resolved] = (k, v)
 
-    # 2. Map normalized configuration by resolved canonical name
-    normalized_map = {
-        resolve_canonical(ctrl["canonical_name"]): ctrl
-        for ctrl in (normalized_config or [])
-        if isinstance(ctrl, dict) and ctrl.get("canonical_name")
-    }
+    # 2. Map normalized configuration by resolved canonical name (preferring entries with valid actual values)
+    normalized_map: Dict[str, dict] = {}
+    for ctrl in (normalized_config or []):
+        if isinstance(ctrl, dict) and ctrl.get("canonical_name"):
+            resolved = resolve_canonical(ctrl["canonical_name"])
+            existing = normalized_map.get(resolved)
+            if existing is None:
+                normalized_map[resolved] = ctrl
+            else:
+                if not existing.get("found", True) or existing.get("actual_value") is None:
+                    if ctrl.get("found", True) and ctrl.get("actual_value") is not None:
+                        normalized_map[resolved] = ctrl
 
-    # 3. Iterate strictly over valid REQUIRED controls
-    for canonical_name, req_val in valid_required.items():
-        resolved_name = resolve_canonical(canonical_name)
+    # 3. Iterate strictly over unique valid REQUIRED controls
+    for resolved_name, (orig_name, req_val) in valid_required.items():
         ctrl = normalized_map.get(resolved_name)
-        target_name = ctrl.get("canonical_name") if (ctrl and ctrl.get("canonical_name")) else canonical_name
+        target_name = ctrl.get("canonical_name") if (ctrl and ctrl.get("canonical_name")) else orig_name
 
         # ── UNVERIFIED: Required control missing or actual value unavailable ──
         if ctrl is None or not ctrl.get("found", True) or ctrl.get("actual_value") is None:
-            unverified += 1
             findings.append(
                 ComplianceFinding(
                     finding_id=f"F-{uuid.uuid4().hex[:6]}",
@@ -246,11 +250,23 @@ def evaluate_compliance(
         is_compliant, comparison_str = _compare_values(req_val, actual_val, target_name)
 
         if is_compliant:
-            # ── PASS: Increment pass count ──
-            passed += 1
+            # ── PASSED: Required control satisfied ──
+            findings.append(
+                ComplianceFinding(
+                    finding_id=f"F-{uuid.uuid4().hex[:6]}",
+                    control_id=ctrl.get("control_id"),
+                    canonical_name=target_name,
+                    description=f"{target_name} satisfies requirements",
+                    required_value=req_val,
+                    actual_value=actual_val,
+                    comparison=comparison_str,
+                    severity="LOW",
+                    evidence=f"Source setting: {source_field}",
+                    status="PASSED",
+                )
+            )
         else:
             # ── CONTRADICTION: Required control violated ──
-            contradictions += 1
             findings.append(
                 ComplianceFinding(
                     finding_id=f"F-{uuid.uuid4().hex[:6]}",
@@ -265,6 +281,12 @@ def evaluate_compliance(
                     status="CONTRADICTION",
                 )
             )
+
+    # 4. Calculate summary counts directly from the final findings array
+    passed = len([f for f in findings if f.status in ("PASS", "PASSED")])
+    contradictions = len([f for f in findings if f.status == "CONTRADICTION"])
+    unverified = len([f for f in findings if f.status == "UNVERIFIED"])
+    total_controls = len(findings)
 
     # Derive overall audit status
     if contradictions > 0:

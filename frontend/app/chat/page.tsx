@@ -41,7 +41,7 @@ export default function AuditChatWorkflowPage() {
   }, []);
 
   // Split findings into contradiction (has Accept/Reject) and unverified (read-only)
-  const contradictionFindings = findings.filter(f => f.complianceStatus !== 'UNVERIFIED');
+  const contradictionFindings = findings.filter(f => f.complianceStatus === 'CONTRADICTION');
   const unverifiedFindings = findings.filter(f => f.complianceStatus === 'UNVERIFIED');
   const unverifiedCount = unverifiedFindings.length;
 
@@ -193,7 +193,9 @@ export default function AuditChatWorkflowPage() {
 
       console.log('[PRAMAAN-AUDIT] ===== AUDIT END =====');
 
-      const mappedFindings: AuditFinding[] = compResult.findings.map((f: any) => {
+      const mappedFindings: AuditFinding[] = compResult.findings
+        .filter((f: any) => f.status === 'CONTRADICTION' || f.status === 'UNVERIFIED')
+        .map((f: any) => {
         const isUnverified = f.status === 'UNVERIFIED';
         return {
           id: f.finding_id || f.id,
@@ -390,128 +392,15 @@ export default function AuditChatWorkflowPage() {
               </div>
               {collectionNotice && <p className="mt-2 text-xs text-zinc-500">{collectionNotice}</p>}
               <div className="mt-4 space-y-3">
-                {normalizedData
-                  .filter((ctrl) => {
-                    const CANONICAL_ALIASES: Record<string, string> = {
-                      ADMIN_IDLE_TIMEOUT_MINUTES: 'ADMIN_IDLE_TIMEOUT',
-                      ADMIN_IDLE_TIMEOUT_MINS: 'ADMIN_IDLE_TIMEOUT',
-                      ADMIN_SESSION_TIMEOUT: 'ADMIN_IDLE_TIMEOUT',
-                      IDLE_TIMEOUT_MINUTES: 'ADMIN_IDLE_TIMEOUT',
-                      MIN_PASSWORD_LENGTH: 'PASSWORD_MIN_LENGTH',
-                      PASSWORD_MINIMUM_LENGTH: 'PASSWORD_MIN_LENGTH',
-                      PASSWORD_COMPLEXITY_ENABLED: 'STRONG_PASSWORD_POLICY',
-                      STRONG_PASSWORD_POLICY_ENABLED: 'STRONG_PASSWORD_POLICY',
-                      REMOTE_LOGGING_ENABLED: 'REMOTE_SYSLOG_ENABLED',
-                      SYSLOG_REMOTE_ENABLED: 'REMOTE_SYSLOG_ENABLED',
-                      PERMIT_ROOT_LOGIN: 'ROOT_LOGIN_VIA_SSH',
-                      ROOT_SSH_LOGIN: 'ROOT_LOGIN_VIA_SSH',
-                      ROOT_SSH_LOGIN_ENABLED: 'ROOT_LOGIN_VIA_SSH',
-                      AUTO_UPDATE_ENABLED: 'FIRMWARE_AUTO_UPDATE_ENABLED',
-                      PATCH_AUTO_UPDATE_ENABLED: 'FIRMWARE_AUTO_UPDATE_ENABLED',
-                      CONFIG_CHANGE_LOGGING: 'CONFIGURATION_CHANGE_LOGGING',
-                    };
-
-                    const resolveCanonicalName = (name: string) => {
-                      if (!name) return '';
-                      const key = name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-                      return CANONICAL_ALIASES[key] || key;
-                    };
-
-                    let finding: any = null;
-                    if (complianceResult && complianceResult.findings) {
-                      finding = complianceResult.findings.find((f: any) => {
-                        const fNorm = resolveCanonicalName(f.canonical_name);
-                        const cNorm = resolveCanonicalName(ctrl.canonical_name);
-                        return fNorm === cNorm;
-                      });
-                    }
-
-                    const cNorm = resolveCanonicalName(ctrl.canonical_name);
-                    let devReq: any = undefined;
-                    if (device?.required_configuration) {
-                      for (const [rk, rv] of Object.entries(device.required_configuration)) {
-                        if (resolveCanonicalName(rk) === cNorm) {
-                          devReq = rv;
-                          break;
-                        }
-                      }
-                    }
-
-                    const reqVal = finding ? finding.required_value : (ctrl.required_value ?? devReq);
-                    
-                    if (reqVal === null || reqVal === undefined) return false;
-                    if (typeof reqVal === 'object' && reqVal !== null && 'value' in reqVal) {
-                      const innerVal = reqVal.value;
-                      if (innerVal === null || innerVal === undefined) return false;
-                    }
-                    if (typeof reqVal === 'string') {
-                      const s = reqVal.trim().toLowerCase();
-                      if (['', '-', 'null', 'none', 'n/a', 'undefined'].includes(s)) return false;
-                    }
-                    return true;
-                  })
-                  .map((ctrl, idx) => {
-                  let uiStatus = 'PASSED';
+                {complianceResult?.findings?.map((finding: any, idx: number) => {
+                  let uiStatus = (finding.status === 'PASS' || finding.status === 'PASSED') ? 'PASSED' : finding.status;
                   let uiColorClass = 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
-
-                  const CANONICAL_ALIASES: Record<string, string> = {
-                    ADMIN_IDLE_TIMEOUT_MINUTES: 'ADMIN_IDLE_TIMEOUT',
-                    ADMIN_IDLE_TIMEOUT_MINS: 'ADMIN_IDLE_TIMEOUT',
-                    ADMIN_SESSION_TIMEOUT: 'ADMIN_IDLE_TIMEOUT',
-                    IDLE_TIMEOUT_MINUTES: 'ADMIN_IDLE_TIMEOUT',
-                    MIN_PASSWORD_LENGTH: 'PASSWORD_MIN_LENGTH',
-                    PASSWORD_MINIMUM_LENGTH: 'PASSWORD_MIN_LENGTH',
-                    PASSWORD_COMPLEXITY_ENABLED: 'STRONG_PASSWORD_POLICY',
-                    STRONG_PASSWORD_POLICY_ENABLED: 'STRONG_PASSWORD_POLICY',
-                    REMOTE_LOGGING_ENABLED: 'REMOTE_SYSLOG_ENABLED',
-                    SYSLOG_REMOTE_ENABLED: 'REMOTE_SYSLOG_ENABLED',
-                    PERMIT_ROOT_LOGIN: 'ROOT_LOGIN_VIA_SSH',
-                    ROOT_SSH_LOGIN: 'ROOT_LOGIN_VIA_SSH',
-                    ROOT_SSH_LOGIN_ENABLED: 'ROOT_LOGIN_VIA_SSH',
-                    AUTO_UPDATE_ENABLED: 'FIRMWARE_AUTO_UPDATE_ENABLED',
-                    PATCH_AUTO_UPDATE_ENABLED: 'FIRMWARE_AUTO_UPDATE_ENABLED',
-                    CONFIG_CHANGE_LOGGING: 'CONFIGURATION_CHANGE_LOGGING',
-                  };
-
-                  const resolveCanonicalName = (name: string) => {
-                    if (!name) return '';
-                    const key = name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-                    return CANONICAL_ALIASES[key] || key;
-                  };
-
-                  let finding: any = null;
-
-                  if (complianceResult && complianceResult.findings) {
-                    finding = complianceResult.findings.find((f: any) => {
-                      const fNorm = resolveCanonicalName(f.canonical_name);
-                      const cNorm = resolveCanonicalName(ctrl.canonical_name);
-                      return fNorm === cNorm;
-                    });
-                    
-                    if (finding) {
-                      if (finding.status === 'CONTRADICTION') {
-                        uiStatus = 'CONTRADICTION';
-                        uiColorClass = 'bg-rose-500/10 text-rose-400 border border-rose-500/20';
-                      } else if (finding.status === 'UNVERIFIED') {
-                        uiStatus = 'UNVERIFIED';
-                        uiColorClass = 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
-                      } else if (finding.status === 'PASS') {
-                        uiStatus = 'PASSED';
-                        uiColorClass = 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20';
-                      }
-                    } else if (ctrl.status === 'unverified' || !ctrl.found) {
-                      uiStatus = 'UNVERIFIED';
-                      uiColorClass = 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
-                    }
-                  } else {
-                    if (ctrl.status === 'unverified' || !ctrl.found) {
-                      uiStatus = 'UNVERIFIED';
-                      uiColorClass = 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
-                    }
+                  if (uiStatus === 'CONTRADICTION') {
+                    uiColorClass = 'bg-rose-500/10 text-rose-400 border border-rose-500/20';
+                  } else if (uiStatus === 'UNVERIFIED') {
+                    uiColorClass = 'bg-amber-500/10 text-amber-400 border border-amber-500/20';
                   }
 
-                  // Determine Required Value
-                  let reqVal = finding ? finding.required_value : ctrl.required_value;
                   const formatVal = (val: any) => {
                     if (val === null || val === undefined) return '—';
                     if (typeof val === 'boolean') return String(val);
@@ -522,17 +411,14 @@ export default function AuditChatWorkflowPage() {
                     return String(val);
                   };
 
-                  const formattedRequired = formatVal(reqVal);
-
-                  // Determine Actual Value
-                  let actVal = finding ? finding.actual_value : ctrl.actual_value;
-                  const isNotFound = uiStatus === 'UNVERIFIED' || actVal === null || actVal === undefined || ctrl.found === false;
-                  const formattedActual = isNotFound ? 'Not Found' : formatVal(actVal);
+                  const formattedRequired = formatVal(finding.required_value);
+                  const isNotFound = uiStatus === 'UNVERIFIED' || finding.actual_value === null || finding.actual_value === undefined;
+                  const formattedActual = isNotFound ? 'Not Found' : formatVal(finding.actual_value);
 
                   return (
-                    <div key={idx} className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-3.5 text-sm">
+                    <div key={finding.finding_id || finding.canonical_name || idx} className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-3.5 text-sm">
                       <div className="flex justify-between items-center mb-2.5">
-                        <span className="font-mono text-zinc-200 font-semibold">{ctrl.canonical_name}</span>
+                        <span className="font-mono text-zinc-200 font-semibold">{finding.canonical_name}</span>
                         <span className={`px-2.5 py-0.5 rounded text-xs font-medium ${uiColorClass}`}>
                           {uiStatus === 'UNVERIFIED' ? '⚠ UNVERIFIED' : uiStatus}
                         </span>
@@ -568,7 +454,7 @@ export default function AuditChatWorkflowPage() {
                     Evaluated {complianceResult.total_controls} controls &mdash;{' '}
                     <span className="text-emerald-400">{complianceResult.passed} passed</span>,{' '}
                     <span className="text-rose-400">{complianceResult.contradictions} contradiction{complianceResult.contradictions !== 1 ? 's' : ''}</span>,{' '}
-                    <span className="text-amber-400">{complianceResult.unverified ?? unverifiedCount} unverified</span>.
+                    <span className="text-amber-400">{complianceResult.unverified} unverified</span>.
                   </div>
                 </div>
               )}

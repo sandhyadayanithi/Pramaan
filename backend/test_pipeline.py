@@ -253,9 +253,10 @@ def run_pipeline_for_device(device_id: str, db, live_mode: bool = False):
         # Simulate security admin approving remediation plan
         decisions[f.id] = "accept"
 
-    # Also map any compliance contradictions
+    # Also map any compliance contradictions / unverified findings
     for cf in compliance_result.findings:
-        report_findings.append({
+        if cf.status in ("CONTRADICTION", "UNVERIFIED"):
+            report_findings.append({
             "finding_id": cf.finding_id,
             "canonical_name": cf.canonical_name,
             "severity": cf.severity,
