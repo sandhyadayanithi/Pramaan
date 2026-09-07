@@ -62,31 +62,26 @@ export default function AuditChatWorkflowPage() {
     setIsAnalyzing(true);
     setAnalyzeError(null);
     try {
-      // 1. Collect actual configuration → stored in Redis.
+      // 1. Collect actual configuration → stored in Redis under session_id
       const collectRes = await fetch(`${API_BASE}/api/devices/${device.device_id}/collect-config`, {
         method: 'POST',
       });
 
-      let sessionId: string | null = null;
-      if (collectRes.ok) {
-        const collectData = await collectRes.json();
-        sessionId = collectData.session_id;
-        setActiveSessionId(sessionId);
-        setCollectionNotice(collectData.message ?? null);
-      } else if (device.is_external) {
+      if (!collectRes.ok) {
         const body = await collectRes.json().catch(() => null);
-        throw new Error(body?.detail ?? 'Could not read the configuration from the external device.');
+        throw new Error(body?.detail ?? `Could not collect configuration for device '${device.device_id}'.`);
       }
 
-      // 2. Normalize — Claude extracts settings, matches canonical controls, synthesizes UNVERIFIED.
+      const collectData = await collectRes.json();
+      const sessionId = collectData.session_id;
+      setActiveSessionId(sessionId);
+      setCollectionNotice(collectData.message ?? null);
+
+      // 2. Normalize configuration using the session_id from collection
       const res = await fetch(`${API_BASE}/api/audit/${device.device_id}/normalize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          sessionId
-            ? { session_id: sessionId }
-            : { actual_configuration: 'version 17.3\nline vty 0 15\n transport input telnet ssh' }
-        ),
+        body: JSON.stringify({ session_id: sessionId }),
       });
 
       if (!res.ok) throw new Error('Failed to normalize configuration');
@@ -400,6 +395,7 @@ export default function AuditChatWorkflowPage() {
               findings={findings}
               decisions={decisions}
               unverifiedCount={unverifiedCount}
+              passedCount={complianceResult?.passed ?? 0}
               auditStatus={auditStatus}
               onRestart={handleRestart}
               onGenerateReport={handleGenerateReport}

@@ -5,6 +5,9 @@ from app.schemas.compliance import ComplianceResult, ComplianceFinding
 from app.schemas.audit import NormalizedControl
 
 
+from app.services.collectors.os_evidence import resolve_canonical
+
+
 def _compare_values(required: Any, actual: Any) -> tuple[bool, str]:
     if isinstance(required, dict) and "type" in required and "value" in required:
         req_type = required["type"]
@@ -47,10 +50,14 @@ def evaluate_compliance(
     unverified = 0
     total_controls = len(required_config)
 
-    normalized_map = {ctrl["canonical_name"]: ctrl for ctrl in normalized_config}
+    normalized_map = {
+        resolve_canonical(ctrl["canonical_name"]): ctrl
+        for ctrl in normalized_config
+        if isinstance(ctrl, dict) and ctrl.get("canonical_name")
+    }
 
     for canonical_name, req_val in required_config.items():
-        ctrl = normalized_map.get(canonical_name)
+        ctrl = normalized_map.get(resolve_canonical(canonical_name))
 
         # ── UNVERIFIED: control required but not found in actual configuration ──
         if ctrl is None or not ctrl.get("found", True):

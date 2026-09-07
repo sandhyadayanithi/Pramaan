@@ -238,6 +238,7 @@ def normalize_os_evidence(
                 actual_value=value,
                 required_value=required_config.get(output_name),
                 source_field=source_field,
+                source_value=str(value) if value is not None else None,
                 security_meaning=meaning or None,
                 # Evidence is read directly off the system: there is no fuzzy matching
                 # step to be confident or unsure about.

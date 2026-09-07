@@ -10,6 +10,7 @@ interface AuditSummaryCardProps {
   findings: AuditFinding[];
   decisions: Record<string, FindingDecision>;
   unverifiedCount: number;
+  passedCount?: number;
   auditStatus: AuditStatus;
   onRestart: () => void;
   onGenerateReport?: () => void;
@@ -20,16 +21,19 @@ export function AuditSummaryCard({
   findings,
   decisions,
   unverifiedCount,
+  passedCount = 0,
   auditStatus,
   onRestart,
   onGenerateReport,
   isGeneratingReport,
 }: AuditSummaryCardProps) {
-  const contradictionFindings = findings.filter(f => f.complianceStatus !== 'UNVERIFIED');
-  const total = contradictionFindings.length;
-  const accepted = Object.values(decisions).filter((d) => d.decision === 'accept').length;
-  const rejected = Object.values(decisions).filter((d) => d.decision === 'reject').length;
-  const remaining = total - (accepted + rejected);
+  const acceptedContradictions = Object.values(decisions).filter((d) => d?.decision === 'accept').length;
+  const rejectedContradictions = Object.values(decisions).filter((d) => d?.decision === 'reject').length;
+
+  const accepted = passedCount + acceptedContradictions;
+  const rejected = rejectedContradictions;
+  const unverified = unverifiedCount;
+  const totalFindings = accepted + rejected + unverified;
 
   const isApproved = auditStatus === 'APPROVED';
   const isNeedsReview = auditStatus === 'NEEDS_REVIEW';
@@ -86,7 +90,7 @@ export function AuditSummaryCard({
       <div className="grid grid-cols-4 gap-3 my-5">
         <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-3 text-center">
           <div className="text-[11px] font-mono text-zinc-500 uppercase">Findings</div>
-          <div className="text-lg font-bold font-mono text-zinc-200 mt-0.5">{total}</div>
+          <div className="text-lg font-bold font-mono text-zinc-200 mt-0.5">{totalFindings}</div>
         </div>
 
         <div className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-3 text-center">
@@ -101,18 +105,19 @@ export function AuditSummaryCard({
 
         <div className="rounded-lg border border-amber-900/40 bg-amber-950/20 p-3 text-center">
           <div className="text-[11px] font-mono text-amber-400 uppercase">Unverified</div>
-          <div className="text-lg font-bold font-mono text-amber-400 mt-0.5">{unverifiedCount}</div>
+          <div className="text-lg font-bold font-mono text-amber-400 mt-0.5">{unverified}</div>
         </div>
       </div>
 
       {/* Summary Note */}
       <div className="text-xs text-zinc-400 bg-zinc-950/40 rounded-lg p-3 border border-zinc-800/60 mb-6">
         <strong className="text-zinc-200">Result: </strong>
-        {accepted} remediation{accepted !== 1 ? 's' : ''} approved,{' '}
-        {rejected} exception{rejected !== 1 ? 's' : ''} logged
-        {unverifiedCount > 0 && (
+        {accepted} control{accepted !== 1 ? 's' : ''} accepted
+        {acceptedContradictions > 0 && ` (${passedCount} auto-passed, ${acceptedContradictions} manually accepted)`},
+        {' '}{rejected} control{rejected !== 1 ? 's' : ''} rejected
+        {unverified > 0 && (
           <span className="text-amber-400">
-            , {unverifiedCount} control{unverifiedCount !== 1 ? 's' : ''} unverified
+            , {unverified} control{unverified !== 1 ? 's' : ''} unverified
           </span>
         )}.
       </div>

@@ -62,22 +62,28 @@ def find_best_canonical_match(extracted_setting: ExtractedSetting, db: Session) 
     for control in controls:
         score = 0.0
 
-        # Check canonical name overlap
+        # Check canonical name overlap (exact matches are heavily weighted)
         name_words = set(control.canonical_name.lower().split('_'))
-        if words_in_meaning.intersection(name_words):
-            score += 0.5
+        if name_words.issubset(words_in_meaning):
+            score += 0.6
+        elif words_in_meaning.intersection(name_words):
+            score += 0.2
 
-        # Check description overlap
+        # Check description overlap using Jaccard similarity
         if control.description:
             desc_words = set(control.description.lower().split())
-            overlap = words_in_meaning.intersection(desc_words)
-            score += min(len(overlap) * 0.1, 0.4)
+            if desc_words:
+                overlap = words_in_meaning.intersection(desc_words)
+                jaccard = len(overlap) / len(desc_words.union(words_in_meaning))
+                # If exact match or very high similarity, strongly prefer it
+                score += jaccard
 
         if score > highest_score:
             highest_score = score
             best_match = control
 
-    confidence_threshold = 0.4
+    # Require a strong match to avoid false positives (e.g., overlapping "password" or "management")
+    MATCHING_THRESHOLD = 0.85
 
     if best_match and highest_score >= MATCHING_THRESHOLD:
         return {

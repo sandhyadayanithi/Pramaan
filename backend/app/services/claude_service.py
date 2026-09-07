@@ -87,17 +87,18 @@ def _heuristic_security_settings(config_text: str) -> List[ExtractedSetting]:
     match = re.search(r"transport input (.+)", config_text, re.IGNORECASE)
     if match:
         val = match.group(1).strip()
-        add(
-            "line vty transport input",
-            "Permitted remote management transport protocols on terminal lines",
-            val,
-            "string",
-            "access_control",
-        )
         if "telnet" in val.lower():
             add(
-                "telnet management service",
-                "Cleartext Telnet protocol enabled on management line",
+                "line vty transport input",
+                "Whether Telnet is enabled for remote administration",
+                True,
+                "boolean",
+                "access_control",
+            )
+        if "ssh" in val.lower():
+            add(
+                "line vty transport input",
+                "Whether SSH is enabled for secure remote administration",
                 True,
                 "boolean",
                 "access_control",
@@ -107,7 +108,7 @@ def _heuristic_security_settings(config_text: str) -> List[ExtractedSetting]:
     if re.search(r"^\s*service password-encryption", config_text, re.IGNORECASE | re.MULTILINE):
         add(
             "service password-encryption",
-            "Password obfuscation for locally stored administrative credentials",
+            "Local credential obfuscation algorithm enabled",
             True,
             "boolean",
             "authentication",
@@ -118,7 +119,7 @@ def _heuristic_security_settings(config_text: str) -> List[ExtractedSetting]:
     if match:
         add(
             "ip ssh version",
-            "SSH protocol version enforced for encrypted administration",
+            "SSH protocol version used for remote administration",
             int(match.group(1)),
             "integer",
             "access_control",
@@ -129,7 +130,7 @@ def _heuristic_security_settings(config_text: str) -> List[ExtractedSetting]:
         if juniper_ssh:
             add(
                 "services ssh protocol-version",
-                "SSH protocol version enforced for secure administrative access",
+                "SSH protocol version used for remote administration",
                 int(juniper_ssh.group(1)),
                 "integer",
                 "access_control",
@@ -138,20 +139,47 @@ def _heuristic_security_settings(config_text: str) -> List[ExtractedSetting]:
     # Fortinet FortiOS: Allowaccess
     match = re.search(r"set allowaccess (.+)", config_text, re.IGNORECASE)
     if match:
-        add(
-            "interface allowaccess",
-            "Administrative services and management protocols exposed on network interface",
-            match.group(1).strip(),
-            "string",
-            "network_exposure",
-        )
+        val = match.group(1).strip().lower()
+        words = val.split()
+        if "http" in words:
+            add(
+                "interface allowaccess",
+                "Whether HTTP is enabled for device management",
+                True,
+                "boolean",
+                "network_exposure",
+            )
+        if "https" in words:
+            add(
+                "interface allowaccess",
+                "Whether HTTPS is enabled for secure device management",
+                True,
+                "boolean",
+                "network_exposure",
+            )
+        if "ssh" in words:
+            add(
+                "interface allowaccess",
+                "Whether SSH is enabled for secure remote administration",
+                True,
+                "boolean",
+                "network_exposure",
+            )
+        if "telnet" in words:
+            add(
+                "interface allowaccess",
+                "Whether Telnet is enabled for remote administration",
+                True,
+                "boolean",
+                "network_exposure",
+            )
 
     # Fortinet FortiOS: Admin timeout
     match = re.search(r"set admintimeout (\d+)", config_text, re.IGNORECASE)
     if match:
         add(
             "set admintimeout",
-            "Idle timeout minutes before an administrative console session is closed",
+            "Maximum idle time allowed for administrative sessions",
             int(match.group(1)),
             "integer",
             "session_management",
@@ -162,7 +190,7 @@ def _heuristic_security_settings(config_text: str) -> List[ExtractedSetting]:
     if match:
         add(
             "set admin-sport",
-            "HTTPS administrative portal listening port",
+            "Custom TCP listening port for web administration",
             int(match.group(1)),
             "integer",
             "access_control",
@@ -173,7 +201,7 @@ def _heuristic_security_settings(config_text: str) -> List[ExtractedSetting]:
     if match:
         add(
             "exec-timeout",
-            "Idle timeout before an administrative session is closed",
+            "Maximum idle time allowed for administrative sessions",
             f"{match.group(1)}m{match.group(2)}s",
             "string",
             "session_management",
@@ -195,7 +223,7 @@ def _heuristic_security_settings(config_text: str) -> List[ExtractedSetting]:
     for comm_name, comm_auth in juniper_snmp:
         add(
             f"snmp community {comm_name}",
-            f"SNMP community string with {comm_auth.strip()} authorization",
+            "Whether SNMP is enabled for device management/monitoring",
             comm_auth.strip(),
             "string",
             "monitoring",
@@ -215,7 +243,7 @@ def _heuristic_security_settings(config_text: str) -> List[ExtractedSetting]:
     if re.search(r"^\s*aaa (new-model|authentication)", config_text, re.IGNORECASE | re.MULTILINE):
         add(
             "aaa new-model",
-            "Centralised authentication, authorization, and accounting enabled",
+            "Whether centralized authentication, authorization and accounting is enabled",
             True,
             "boolean",
             "authentication",

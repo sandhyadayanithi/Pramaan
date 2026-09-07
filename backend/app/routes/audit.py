@@ -20,6 +20,7 @@ from app.schemas.compliance import ComplianceRequest, ComplianceResult
 from app.schemas.report import ReportRequest
 from app.services import claude_service, compliance_service, matching_service, pdf_service
 from app.services.collectors import os_evidence
+from app.services.collectors.factory import get_collector
 from app.services.external_device_service import (
     ExternalDeviceRecord,
     external_device_as_model,
@@ -223,7 +224,16 @@ def normalize_configuration(
         actual_config_text = request.actual_configuration
 
     if not actual_config_text:
-        actual_config_text = "version 17.3\nline vty 0 15\n transport input telnet ssh"
+        try:
+            collector = get_collector(getattr(device, "vendor", "cisco"))
+            raw_config = collector.collect(device)
+            actual_config_text = raw_config.raw_text
+        except Exception as err:
+            logger.warning(f"Fallback collection for device '{device_id}' failed: {err}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"No configuration available for device '{device_id}'. Please run collection first.",
+            )
 
     # The required configuration this device is audited against. It lives in
     # devices.required_configuration (PostgreSQL) and is keyed by canonical name, so it
@@ -262,6 +272,13 @@ def normalize_configuration(
 
         if match_result["match_found"]:
             control = match_result["control"]
+            resolved = os_evidence.resolve_canonical(control.canonical_name)
+            req_val = None
+            for rk, rv in required_config.items():
+                if os_evidence.resolve_canonical(rk) == resolved:
+                    req_val = rv
+                    break
+
             logger.info(
                 f"Matched '{setting.source_field}' to existing control "
                 f"'{control.canonical_name}' (Confidence: {match_result['confidence']})."
@@ -271,8 +288,9 @@ def normalize_configuration(
                     control_id=control.control_id,
                     canonical_name=control.canonical_name,
                     actual_value=setting.value,
-                    required_value=required_config.get(control.canonical_name),
+                    required_value=req_val,
                     source_field=setting.source_field,
+                    source_value=str(setting.value) if setting.value is not None else None,
                     security_meaning=setting.security_meaning,
                     match_confidence=match_result["confidence"],
                     found=True,
@@ -327,14 +345,22 @@ def normalize_configuration(
                 )
                 db.rollback()
 
+            resolved_prop = os_evidence.resolve_canonical(proposed_canonical_name)
+            req_val_prop = None
+            for rk, rv in required_config.items():
+                if os_evidence.resolve_canonical(rk) == resolved_prop:
+                    req_val_prop = rv
+                    break
+
             if persisted_control:
                 normalized_controls.append(
                     NormalizedControl(
                         control_id=persisted_control.control_id,
                         canonical_name=persisted_control.canonical_name,
                         actual_value=setting.value,
-                        required_value=required_config.get(persisted_control.canonical_name),
+                        required_value=req_val_prop,
                         source_field=setting.source_field,
+                        source_value=str(setting.value) if setting.value is not None else None,
                         security_meaning=setting.security_meaning,
                         match_confidence=match_result["confidence"],
                         found=True,
@@ -347,8 +373,9 @@ def normalize_configuration(
                     NormalizedControl(
                         canonical_name=proposed_canonical_name,
                         actual_value=setting.value,
-                        required_value=required_config.get(proposed_canonical_name),
+                        required_value=req_val_prop,
                         source_field=setting.source_field,
+                        source_value=str(setting.value) if setting.value is not None else None,
                         security_meaning=setting.security_meaning,
                         match_confidence=match_result["confidence"],
                         found=True,
@@ -358,10 +385,12 @@ def normalize_configuration(
 
     # 6. Synthesize UNVERIFIED controls for required controls that had no extracted match.
     #    The keys of required_config are the canonical names the device policy demands.
-    matched_canonical_names = {nc.canonical_name for nc in normalized_controls}
+    matched_canonical_names = {
+        os_evidence.resolve_canonical(nc.canonical_name) for nc in normalized_controls if nc.found
+    }
 
     for canonical_name, required_value in required_config.items():
-        if canonical_name not in matched_canonical_names:
+        if os_evidence.resolve_canonical(canonical_name) not in matched_canonical_names:
             logger.info(
                 f"Required control '{canonical_name}' not found in extracted settings — "
                 "marking as UNVERIFIED."
@@ -372,6 +401,7 @@ def normalize_configuration(
                     actual_value=None,
                     required_value=required_value,
                     source_field=None,
+                    source_value=None,
                     security_meaning=None,
                     match_confidence=0.0,
                     found=False,

@@ -24,6 +24,7 @@ class NormalizedControl(BaseModel):
     # does not cover the control at all.
     required_value: Any = None
     source_field: Optional[str] = None
+    source_value: Optional[str] = None
     security_meaning: Optional[str] = None
     match_confidence: Optional[float] = None
     # found=True  → actual value was detected in the collected configuration
