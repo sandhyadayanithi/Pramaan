@@ -22,37 +22,20 @@ type DeviceSelectorProps = {
 export function getDeviceOptionLabel(device: DeviceOption): string {
   const vendor = device.vendor?.trim() || '';
   const model = device.model?.trim() || '';
-  const hostname = device.hostname?.trim() || '';
-  const deviceId = device.device_id?.trim() || '';
+  const hostname = device.hostname?.trim() || device.device_id?.trim() || '';
   const deviceType = device.device_type?.trim() || '';
 
   // Determine primary model name
   let primaryName = model;
   if (!primaryName || primaryName.toLowerCase().endsWith('device')) {
-    primaryName = (hostname && hostname.toLowerCase() !== `${vendor} device`.toLowerCase())
-      ? hostname
-      : `${deviceType}`.trim();
+    primaryName = deviceType || 'Device';
   }
 
-  let vendorAndModel = primaryName.toLowerCase().startsWith(vendor.toLowerCase())
+  const vendorAndModel = primaryName.toLowerCase().startsWith(vendor.toLowerCase())
     ? primaryName
     : `${vendor} ${primaryName}`.trim();
 
-  if (!vendorAndModel) {
-    vendorAndModel = deviceId;
-  }
-
-  // Determine bracket tag: use hostname if distinct from vendorAndModel and model, else fallback to deviceId
-  let bracketTag = hostname;
-  if (
-    !bracketTag ||
-    bracketTag.toLowerCase() === vendorAndModel.toLowerCase() ||
-    bracketTag.toLowerCase() === model.toLowerCase()
-  ) {
-    bracketTag = deviceId;
-  }
-
-  return `${vendorAndModel} (${bracketTag})`;
+  return `${vendorAndModel} (${hostname})`;
 }
 
 export function DeviceSelector({ devices, selected, onSelect, onChoose, isLoading, showAlreadyConnected }: DeviceSelectorProps) {

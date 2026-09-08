@@ -3,7 +3,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowRight, Check, ExternalLink, Loader2, Sparkles, Unplug } from 'lucide-react';
 import { ConnectionConflictDialog } from '@/components/ConnectionConflictDialog';
 import { DeviceModal } from '@/components/DeviceModal';
-import { DeviceSelector, type DeviceOption } from '@/components/DeviceSelector';
+import { DeviceSelector, getDeviceOptionLabel, type DeviceOption } from '@/components/DeviceSelector';
 import { checkDeviceConnection, disconnectDevice, getDevice, listDevices } from '@/lib/api';
 import {
   forgetConnectedDevice,
@@ -213,9 +213,9 @@ export function GetStarted() {
             {showAlreadyConnected ? (
               <><Check size={14} className="text-green-500" /> <span className="text-green-500 font-bold">Already Connected / Already Compatible</span></>
             ) : standardNotice && selected ? (
-              <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {selected.vendor} {selected.model} failed to load</>
+              <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {getDeviceOptionLabel(selected)} failed to load</>
             ) : selected ? (
-              <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {selected.vendor} {selected.model} selected</>
+              <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {getDeviceOptionLabel(selected)} selected</>
             ) : (
               'Select one option to continue'
             )}
@@ -273,18 +273,15 @@ export function GetStarted() {
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[11px] font-bold text-[hsl(var(--primary))] truncate">
-                            {device.hostname || device.device_id}
+                          <span className="font-mono text-[12px] font-bold text-[hsl(var(--primary))] truncate">
+                            {getDeviceOptionLabel(device)}
                           </span>
                           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
                             <span className="size-1.5 rounded-full bg-emerald-500" />
                             Connected
                           </span>
                         </div>
-                        <div className="mt-1 text-[12px] font-semibold text-[hsl(var(--primary))]">
-                          {device.vendor} {device.model}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
+                        <div className="mt-1 font-mono text-[10px] text-[hsl(var(--muted-foreground))]">
                           ID: {device.device_id} • Type: {device.device_type}
                         </div>
                       </div>
