@@ -427,18 +427,19 @@ def collect_device_configuration(device_id: str, db: Session = Depends(get_db)):
                 detail=f"Device '{device_id}' not found in database.",
             )
 
-    # 2. Select collector to collect actual configuration
+    # 2. Select collector to collect actual configuration from local application host
+    vendor_lower = (getattr(device, "vendor", "") or "").lower()
+    if any(k in vendor_lower for k in ("linux", "ubuntu", "debian", "rhel", "centos")):
+        host_os_family = "linux"
+    elif any(k in vendor_lower for k in ("win", "microsoft")):
+        host_os_family = "windows"
+    else:
+        host_os_family = "windows" if sys.platform.startswith("win") else "linux"
+
     try:
-        collector = get_collector(device.vendor)
-    except ValueError:
-        vendor_lower = (getattr(device, "vendor", "") or "").lower()
-        if any(k in vendor_lower for k in ("linux", "ubuntu", "debian", "rhel", "centos")):
-            host_os_family = "linux"
-        elif "win" in vendor_lower:
-            host_os_family = "windows"
-        else:
-            host_os_family = "windows" if sys.platform.startswith("win") else "linux"
         collector = get_os_collector(host_os_family)
+    except Exception:
+        collector = get_collector(device.vendor)
 
     # 3. Collect raw ACTUAL system configuration from local application host
     try:

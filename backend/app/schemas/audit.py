@@ -39,6 +39,7 @@ class NormalizedEvidence(BaseModel):
     Stored TEMPORARILY in Redis under session:{session_id}:evidence.
     NEVER persisted in PostgreSQL.
     """
+    control_id: Optional[str] = None
     canonical_name: str
     actual_value: Any
     required_value: Any = None

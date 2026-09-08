@@ -110,10 +110,11 @@ class ControlEvidence:
 
 def unknown(canonical_name: str, reason: str, source_field: Optional[str] = None, **kwargs) -> ControlEvidence:
     """Evidence for a control this OS cannot answer. Value stays ``None``."""
+    default_source = source_field or canonical_name.lower().replace("_", " ")
     return ControlEvidence(
         canonical_name=canonical_name,
         value=None,
-        source_field=source_field,
+        source_field=default_source,
         note=reason,
         **kwargs,
     )
@@ -225,7 +226,7 @@ def normalize_os_evidence(
         value = control.get("value")
         found = value is not None
 
-        source_field = control.get("source_field")
+        source_field = control.get("source_field") or output_name.lower().replace("_", " ")
         note = control.get("note")
         meaning = control.get("security_meaning") or ""
         if note:

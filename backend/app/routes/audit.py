@@ -630,6 +630,8 @@ def normalize_configuration(
         os_evidence.resolve_canonical(nc.canonical_name) for nc in normalized_controls if nc.found
     }
 
+    control_ids = os_evidence._control_id_lookup(db)
+
     for canonical_name, required_value in required_config.items():
         if not compliance_service._is_valid_requirement(required_value):
             continue
@@ -638,14 +640,18 @@ def normalize_configuration(
                 f"Required control '{canonical_name}' not found in extracted settings — "
                 "marking as UNVERIFIED."
             )
+            resolved = os_evidence.resolve_canonical(canonical_name)
+            ctrl_id = control_ids.get(resolved)
+            source_field_val = canonical_name.lower().replace("_", " ")
             normalized_controls.append(
                 NormalizedControl(
+                    control_id=ctrl_id,
                     canonical_name=canonical_name,
                     actual_value=None,
                     required_value=required_value,
-                    source_field=None,
+                    source_field=source_field_val,
                     source_value=None,
-                    security_meaning=None,
+                    security_meaning=f"Required control '{canonical_name}' policy setting",
                     match_confidence=0.0,
                     found=False,
                     status="unverified",
@@ -656,11 +662,12 @@ def normalize_configuration(
     if request.session_id:
         evidence_list = [
             NormalizedEvidence(
+                control_id=nc.control_id,
                 canonical_name=nc.canonical_name,
                 actual_value=nc.actual_value,
                 required_value=nc.required_value,
                 found=nc.found,
-                source_field=nc.source_field,
+                source_field=nc.source_field or nc.canonical_name.lower().replace("_", " "),
                 source_value=str(nc.actual_value) if nc.actual_value is not None else None,
                 match_confidence=nc.match_confidence or 0.0,
             ).dict()

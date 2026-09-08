@@ -238,7 +238,7 @@ def evaluate_compliance(
                     actual_value=None,
                     comparison="actual = NOT_FOUND",
                     severity="MEDIUM",
-                    evidence="Control not detected in actual configuration",
+                    evidence=f"Source setting: {ctrl.get('source_field')}" if ctrl and ctrl.get("source_field") else "Control not detected in actual configuration",
                     status="UNVERIFIED",
                 )
             )
