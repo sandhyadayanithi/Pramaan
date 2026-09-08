@@ -4,7 +4,7 @@ import { ArrowRight, Check, ExternalLink, Loader2, Sparkles, Unplug } from 'luci
 import { ConnectionConflictDialog } from '@/components/ConnectionConflictDialog';
 import { DeviceModal } from '@/components/DeviceModal';
 import { DeviceSelector, type DeviceOption } from '@/components/DeviceSelector';
-import { checkDeviceConnection, getDevice, listDevices } from '@/lib/api';
+import { checkDeviceConnection, disconnectDevice, getDevice, listDevices } from '@/lib/api';
 import {
   forgetConnectedDevice,
   getConnectedDeviceIds,
@@ -112,10 +112,18 @@ export function GetStarted() {
     setIsResolvingConflict(true);
     try {
       const notice = conflict.disconnect_notice ?? `${conflict.connected_device_label} disconnected`;
-      if (conflict.connected_device_id) forgetConnectedDevice(conflict.connected_device_id);
+      if (conflict.connected_device_id) {
+        try {
+          await disconnectDevice(conflict.connected_device_id);
+        } catch (dbErr) {
+          console.error('Failed to update device connection state in DB:', dbErr);
+        }
+        forgetConnectedDevice(conflict.connected_device_id);
+      }
       setPendingDisconnectNotice(conflict.device_id, notice);
       setConflict(null);
       setDisconnectNotice(notice);
+      fetchLatestDevices();
       await new Promise((resolve) => window.setTimeout(resolve, 1600));
       await openAudit(conflict.device_id);
     } catch (err) {

@@ -65,6 +65,13 @@ export function listDevices(): Promise<DeviceDetail[]> {
   return request<DeviceDetail[]>('/api/devices', { cache: 'no-store' });
 }
 
+export function disconnectDevice(deviceId: string): Promise<{ success: boolean; device_id: string; is_connected: boolean }> {
+  return request<{ success: boolean; device_id: string; is_connected: boolean }>(
+    `/api/devices/${encodeURIComponent(deviceId)}/disconnect`,
+    { method: 'POST' }
+  );
+}
+
 export function checkDeviceExists(deviceId: string): Promise<{ exists: boolean }> {
   return request<{ exists: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/exists`);
 }

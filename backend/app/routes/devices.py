@@ -304,6 +304,23 @@ def check_device_connection(
     )
 
 
+@router.post("/devices/{device_id}/disconnect")
+def disconnect_device(device_id: str, db: Session = Depends(get_db)):
+    """Mark a standard device in PostgreSQL as is_connected=False when disconnected."""
+    try:
+        db_device = db.query(Device).filter(Device.device_id == device_id).first()
+        if db_device:
+            db_device.is_connected = False
+            db.commit()
+            logger.info(f"Updated PostgreSQL device '{device_id}' to is_connected=False (disconnected).")
+            return {"success": True, "device_id": device_id, "is_connected": False}
+        return {"success": True, "device_id": device_id, "is_connected": False, "message": "Device not found in DB"}
+    except Exception as err:
+        logger.error(f"Failed to update device '{device_id}' connection state: {err}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Database update failed: {err}")
+
+
 @router.get("/devices/{device_id}/exists")
 def check_device_exists(device_id: str, db: Session = Depends(get_db)):
     """Check if a device already exists persistently in PostgreSQL."""
