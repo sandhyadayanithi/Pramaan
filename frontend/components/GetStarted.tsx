@@ -29,7 +29,8 @@ export function GetStarted() {
   const [isResolvingConflict, setIsResolvingConflict] = useState(false);
   const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
 
-  useEffect(() => {
+  const fetchLatestDevices = () => {
+    setIsLoading(true);
     listDevices()
       .then((data) => {
         console.log('[PRAMAAN-ISCONNECTED-DEBUG] Received raw devices list from backend API:', data);
@@ -42,6 +43,12 @@ export function GetStarted() {
       })
       .catch((err) => console.error(err))
       .finally(() => setIsLoading(false));
+  };
+
+  useEffect(() => {
+    fetchLatestDevices();
+    window.addEventListener('focus', fetchLatestDevices);
+    return () => window.removeEventListener('focus', fetchLatestDevices);
   }, []);
 
   /** Connect to a standard device and hand it to the audit workflow. */
@@ -119,6 +126,7 @@ export function GetStarted() {
 
   const handleSuccess = (deviceId: string) => {
     setSuccessId(deviceId);
+    fetchLatestDevices();
     window.setTimeout(() => setSuccessId(null), 5200);
   };
 

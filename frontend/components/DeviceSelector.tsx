@@ -19,6 +19,36 @@ type DeviceSelectorProps = {
   showAlreadyConnected?: boolean;
 };
 
+export function getDeviceOptionLabel(device: DeviceOption): string {
+  const vendor = device.vendor?.trim() || '';
+  const model = device.model?.trim() || '';
+  const hostname = device.hostname?.trim() || '';
+  const deviceId = device.device_id?.trim() || '';
+  const deviceType = device.device_type?.trim() || '';
+
+  // Determine primary model/hostname string
+  let primaryName = model;
+  if (!primaryName || primaryName.toLowerCase().endsWith('device')) {
+    primaryName = hostname || `${vendor} ${deviceType}`.trim();
+  }
+
+  const vendorAndModel = primaryName.toLowerCase().startsWith(vendor.toLowerCase())
+    ? primaryName
+    : `${vendor} ${primaryName}`.trim();
+
+  // If hostname is distinct from vendorAndModel, model, and device_id, include it in parentheses
+  if (
+    hostname &&
+    hostname.toLowerCase() !== vendorAndModel.toLowerCase() &&
+    hostname.toLowerCase() !== model.toLowerCase() &&
+    hostname !== deviceId
+  ) {
+    return `${vendorAndModel} (${hostname})`;
+  }
+
+  return vendorAndModel || hostname || deviceId;
+}
+
 export function DeviceSelector({ devices, selected, onSelect, onChoose, isLoading, showAlreadyConnected }: DeviceSelectorProps) {
   return (
     <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
@@ -40,7 +70,7 @@ export function DeviceSelector({ devices, selected, onSelect, onChoose, isLoadin
             <option value="">{isLoading ? 'Loading devices...' : 'Choose a device type'}</option>
             {devices.map((device) => (
               <option value={device.device_id} key={device.device_id}>
-                {device.vendor} {device.model} ({device.hostname})
+                {getDeviceOptionLabel(device)}
               </option>
             ))}
           </select>

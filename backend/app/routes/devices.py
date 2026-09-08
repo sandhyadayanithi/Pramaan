@@ -186,9 +186,12 @@ def get_devices(db: Session = Depends(get_db)):
     database at all) stays reachable.
     """
     try:
+        db.expire_all()
         devices = db.query(Device).all()
         for d in devices:
-            logger.info(f"[PRAMAAN-ISCONNECTED-DEBUG] Backend Device | device_id: {d.device_id} | is_connected: {d.is_connected} (type: {type(d.is_connected)})")
+            logger.info(
+                f"[PRAMAAN-DEVICES-DEBUG] Backend Device | device_id: {d.device_id} | hostname: {d.hostname} | vendor: {d.vendor} | model: {d.model} | device_type: {d.device_type} | is_connected: {d.is_connected}"
+            )
     except Exception as db_err:
         logger.warning(
             "PostgreSQL unavailable (%s); serving the built-in standard device catalog.", db_err

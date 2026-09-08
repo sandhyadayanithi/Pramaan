@@ -11,7 +11,13 @@ export const API_BASE =
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      'Pragma': 'no-cache',
+      ...init?.headers,
+    },
     ...init,
   });
 
@@ -52,11 +58,11 @@ export function bindLabDevice(deviceId: string, labKey: string): Promise<DeviceD
 }
 
 export function getDevice(deviceId: string): Promise<DeviceDetail> {
-  return request<DeviceDetail>(`/api/devices/${encodeURIComponent(deviceId)}`);
+  return request<DeviceDetail>(`/api/devices/${encodeURIComponent(deviceId)}`, { cache: 'no-store' });
 }
 
 export function listDevices(): Promise<DeviceDetail[]> {
-  return request<DeviceDetail[]>('/api/devices');
+  return request<DeviceDetail[]>('/api/devices', { cache: 'no-store' });
 }
 
 export function checkDeviceExists(deviceId: string): Promise<{ exists: boolean }> {

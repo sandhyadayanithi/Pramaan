@@ -47,6 +47,68 @@ AuditableDevice = Union[Device, ExternalDeviceRecord]
 MOCK_VENDOR_MAP = STANDARD_DEVICE_CATALOG
 
 
+# ── Netmiko device naming helpers ────────────────────────────────────────────
+#
+# These produce the display name ("Cisco Router") and a collision-free device id
+# ("CISCO-RTR-001") used when persisting a Netmiko-connected device to PostgreSQL.
+
+_VENDOR_PREFIX_MAP = {
+    "cisco": "CISCO",
+    "fortinet": "FORTI",
+    "juniper": "JUN",
+    "arista": "ARISTA",
+    "palo": "PALO",
+}
+
+_DEVICE_TYPE_PREFIX_MAP = {
+    "router": "RTR",
+    "switch": "SW",
+    "firewall": "FW",
+    "server": "SRV",
+}
+
+
+def _generate_netmiko_display_name(vendor: str, device_type: str) -> str:
+    """Produce a clean display name like 'Cisco Router' from vendor/device_type."""
+    vendor_word = (vendor or "").strip().split()[0] if vendor else "Device"
+    dtype_word = (device_type or "Device").strip()
+    return f"{vendor_word} {dtype_word}"
+
+
+def _generate_netmiko_device_id(db: Session, vendor: str, device_type: str) -> str:
+    """Generate a collision-free id like CISCO-RTR-001."""
+    vendor_lower = (vendor or "").lower()
+    dtype_lower = (device_type or "").lower()
+
+    vpfx = "DEV"
+    for keyword, prefix in _VENDOR_PREFIX_MAP.items():
+        if keyword in vendor_lower:
+            vpfx = prefix
+            break
+
+    tpfx = "GEN"
+    for keyword, prefix in _DEVICE_TYPE_PREFIX_MAP.items():
+        if keyword in dtype_lower:
+            tpfx = prefix
+            break
+
+    base = f"{vpfx}-{tpfx}-"
+
+    # Find the next available numeric suffix.
+    existing_ids = []
+    try:
+        rows = db.query(Device.device_id).filter(Device.device_id.like(f"{base}%")).all()
+        for (did,) in rows:
+            suffix = did[len(base):]
+            if suffix.isdigit():
+                existing_ids.append(int(suffix))
+    except Exception:
+        pass
+
+    next_num = max(existing_ids, default=0) + 1
+    return f"{base}{next_num:03d}"
+
+
 def resolve_device(device_id: str, db: Session, allow_mock: bool = True) -> AuditableDevice:
     """Resolve a device id to an auditable device.
 
@@ -693,11 +755,47 @@ def generate_report(device_id: str, request: ReportRequest, db: Session = Depend
     if getattr(device, "is_external", False) and request.session_id:
         try:
             evidence_list = get_normalized_evidence(request.session_id)
+
+            # ── [TEMP-DEBUG] Full evidence retrieved from Redis ──────────
+            import json as _json
+            logger.info(
+                "[PRAMAAN-NETMIKO-PERSIST] ===== NETMIKO PERSISTENCE START =====\n"
+                "[PRAMAAN-NETMIKO-PERSIST] Device ID (external): %s\n"
+                "[PRAMAAN-NETMIKO-PERSIST] Session ID: %s\n"
+                "[PRAMAAN-NETMIKO-PERSIST] Total evidence items from Redis: %d\n"
+                "[PRAMAAN-NETMIKO-PERSIST] All normalized fields from Redis:\n%s",
+                device_id,
+                request.session_id,
+                len(evidence_list),
+                _json.dumps(evidence_list, indent=2, default=str),
+            )
+            # ── end [TEMP-DEBUG] ─────────────────────────────────────────
+
             if evidence_list:
-                required_config = {
+                # Persist controls that have a valid required_value (required_value != null).
+                # Keep controls with required_value != null even if actual_value is null or found is False.
+                normalized_config = {
                     item["canonical_name"]: item["actual_value"]
                     for item in evidence_list
+                    if item.get("required_value") is not None
                 }
+
+                # ── [TEMP-DEBUG] Filtered normalized payload ─────────────
+                skipped = [
+                    item["canonical_name"]
+                    for item in evidence_list
+                    if item.get("required_value") is None
+                ]
+                logger.info(
+                    "[PRAMAAN-NETMIKO-PERSIST] Controls with valid required_value to persist: %d\n"
+                    "[PRAMAAN-NETMIKO-PERSIST] Skipped (required_value is null) fields: %s\n"
+                    "[PRAMAAN-NETMIKO-PERSIST] Exact normalized payload for PostgreSQL:\n%s",
+                    len(normalized_config),
+                    skipped or "(none)",
+                    _json.dumps(normalized_config, indent=2, default=str),
+                )
+                # ── end [TEMP-DEBUG] ─────────────────────────────────────
+
                 netmiko_display_name = _generate_netmiko_display_name(
                     getattr(device, "vendor", ""),
                     getattr(device, "device_type", ""),
@@ -716,12 +814,12 @@ def generate_report(device_id: str, request: ReportRequest, db: Session = Depend
                         vendor=device.vendor,
                         model=netmiko_display_name,
                         device_type=device.device_type,
-                        required_configuration=required_config,
+                        required_configuration=normalized_config,
                         is_connected=True,
                     )
                     db.add(db_device)
                 else:
-                    db_device.required_configuration = required_config
+                    db_device.required_configuration = normalized_config
                     db_device.hostname = netmiko_display_name
                     db_device.vendor = device.vendor
                     db_device.model = netmiko_display_name
@@ -730,6 +828,15 @@ def generate_report(device_id: str, request: ReportRequest, db: Session = Depend
                 
                 db.commit()
                 logger.info(f"Persisted external device '{db_device.device_id}' to PostgreSQL as '{netmiko_display_name}'.")
+
+                # ── [TEMP-DEBUG] Verify what was actually written ─────────
+                db.refresh(db_device)
+                logger.info(
+                    "[PRAMAAN-NETMIKO-PERSIST] Final normalized fields retrieved from PostgreSQL:\n%s\n"
+                    "[PRAMAAN-NETMIKO-PERSIST] ===== NETMIKO PERSISTENCE END =====",
+                    _json.dumps(db_device.required_configuration, indent=2, default=str),
+                )
+                # ── end [TEMP-DEBUG] ─────────────────────────────────────
         except Exception as err:
             logger.error(f"Failed to persist external device '{device_id}' to PostgreSQL: {err}")
             db.rollback()
