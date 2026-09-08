@@ -1,8 +1,8 @@
 import { ArrowRight, ShieldCheck } from 'lucide-react';
 
 export function Navbar() {
-  const scrollToStart = () => {
-    document.getElementById('get-started')?.scrollIntoView({ behavior: 'smooth' });
+  const scrollToStandardDevices = () => {
+    document.getElementById('standard-devices')?.scrollIntoView({ behavior: 'smooth' });
   };
 
   return (
@@ -17,7 +17,7 @@ export function Navbar() {
         
         <button
           type="button"
-          onClick={scrollToStart}
+          onClick={scrollToStandardDevices}
           className="group inline-flex items-center gap-2 rounded-full bg-[hsl(var(--primary))] px-5 py-2.5 text-[12px] font-bold text-[hsl(var(--primary-foreground))] shadow-[0_4px_14px_hsl(184_44%_14%/.12)] transition-all hover:-translate-y-0.5 hover:bg-[hsl(184_44%_20%)]"
           data-testid="button-navbar-get-started"
         >

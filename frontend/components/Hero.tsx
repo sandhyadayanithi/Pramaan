@@ -1,8 +1,8 @@
 import { ArrowDown, ArrowRight, CircleDot } from 'lucide-react';
 
 export function Hero() {
-  const scrollToStart = () => {
-    document.getElementById('get-started')?.scrollIntoView({ behavior: 'smooth' });
+  const scrollToFlowMap = () => {
+    document.getElementById('pramaan-flow-map')?.scrollIntoView({ behavior: 'smooth' });
   };
 
   return (
@@ -24,7 +24,7 @@ export function Hero() {
             AI-driven security compliance auditing for multi-vendor network infrastructure.
           </p>
           <div className="reveal reveal-delay-3 mt-9 flex flex-col items-start gap-5 sm:flex-row sm:items-center">
-            <button type="button" onClick={scrollToStart} className="group inline-flex items-center gap-3 rounded-full bg-[hsl(var(--primary))] px-6 py-3.5 text-[13px] font-bold text-[hsl(var(--primary-foreground))] shadow-[0_14px_25px_hsl(184_44%_14%/.15)] transition-all hover:-translate-y-0.5 hover:bg-[hsl(184_44%_20%)]" data-testid="button-hero-get-started">
+            <button type="button" onClick={scrollToFlowMap} className="group inline-flex items-center gap-3 rounded-full bg-[hsl(var(--primary))] px-6 py-3.5 text-[13px] font-bold text-[hsl(var(--primary-foreground))] shadow-[0_14px_25px_hsl(184_44%_14%/.15)] transition-all hover:-translate-y-0.5 hover:bg-[hsl(184_44%_20%)]" data-testid="button-hero-get-started">
               Get Started
               <ArrowRight size={16} className="transition-transform group-hover:translate-x-1" />
             </button>

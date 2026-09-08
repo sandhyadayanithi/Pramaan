@@ -1,6 +1,20 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Check, ExternalLink, Loader2, Sparkles, Unplug } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Cpu,
+  Database,
+  ExternalLink,
+  FileCheck,
+  GitCompare,
+  Loader2,
+  Network,
+  ShieldCheck,
+  Sparkles,
+  Unplug,
+} from 'lucide-react';
 import { ConnectionConflictDialog } from '@/components/ConnectionConflictDialog';
 import { DeviceModal } from '@/components/DeviceModal';
 import { DeviceSelector, getDeviceOptionLabel, type DeviceOption } from '@/components/DeviceSelector';
@@ -143,102 +157,22 @@ export function GetStarted() {
 
   return (
     <section id="get-started" className="relative border-y border-[hsl(var(--border))] bg-[hsl(var(--background))]">
-      <div className="mx-auto grid max-w-[1240px] gap-12 px-5 py-20 sm:px-8 sm:py-24 lg:grid-cols-[.72fr_1.28fr] lg:gap-20 lg:px-10 lg:py-28">
-        <div>
-          <div className="eyebrow mb-5 flex items-center gap-2"><span className="size-1.5 rounded-full bg-[hsl(var(--accent-foreground))]" /> Start with one device</div>
-          <h2 className="font-display text-[clamp(2.4rem,4vw,4rem)] font-bold leading-[.97] tracking-[-.065em] text-[hsl(var(--primary))]">Make your first<br /><span className="text-[hsl(var(--muted-foreground)/.48)]">control visible.</span></h2>
-          <p className="mt-6 max-w-[350px] text-[14px] leading-6 text-[hsl(var(--muted-foreground))]">Choose a standard device — a pre-configured reference device that defines your security baseline. Pramaan keeps the first move small, specific, and fully traceable.</p>
-
-        </div>
-        <div className="rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] p-5 shadow-[var(--shadow-sm)] sm:p-7">
-          <div className="mb-6 flex items-center justify-between">
-            <div><div className="font-display text-[16px] font-bold text-[hsl(var(--primary))]">Select a standard device</div><div className="mt-1 text-[12px] text-[hsl(var(--muted-foreground))]">Choose the pre-configured device you want to connect.</div></div>
+      <div className="mx-auto max-w-[1240px] px-5 py-16 sm:px-8 sm:py-20 lg:px-10 lg:py-24">
+        {/* Header */}
+        <div className="mb-10 max-w-[650px]">
+          <div className="eyebrow mb-4 flex items-center gap-2">
+            <span className="size-1.5 rounded-full bg-[hsl(var(--accent-foreground))]" /> Start with one device
           </div>
-          <DeviceSelector
-            devices={devices}
-            isLoading={isLoading || isFetchingDevice}
-            showAlreadyConnected={showAlreadyConnected}
-            selected={selected}
-            onSelect={(device) => { 
-              console.log('[PRAMAAN-ISCONNECTED-DEBUG] onSelect triggered with device:', device);
-              setSelected(device); 
-              setStandardNotice(false); 
-              setShowAlreadyConnected(false);
-            }}
-            onChoose={async () => {
-              if (!selected) return;
-              console.log('[PRAMAAN-ISCONNECTED-DEBUG] onChoose triggered:', {
-                device_id: selected.device_id,
-                is_connected: selected.is_connected,
-                showAlreadyConnected: showAlreadyConnected,
-                exactDeviceObject: selected,
-              });
-
-              if (selected.is_connected && !showAlreadyConnected) {
-                console.log('[PRAMAAN-ISCONNECTED-DEBUG] Branch EXECUTED: PAUSE (is_connected=true, showAlreadyConnected=false)');
-                setShowAlreadyConnected(true);
-                return;
-              }
-
-              if (selected.is_connected && showAlreadyConnected) {
-                console.log('[PRAMAAN-ISCONNECTED-DEBUG] Branch EXECUTED: RUN CHECKS ANYWAY (is_connected=true, showAlreadyConnected=true)');
-              } else {
-                console.log('[PRAMAAN-ISCONNECTED-DEBUG] Branch EXECUTED: NORMAL FLOW (is_connected=false)');
-              }
-
-              setIsFetchingDevice(true);
-              try {
-                const dbConnectedIds = devices.filter((d) => d.is_connected).map((d) => d.device_id);
-                const allConnectedIds = Array.from(new Set([...getConnectedDeviceIds(), ...dbConnectedIds]));
-
-                // Connecting to this device may clash with one already connected.
-                const check = await checkDeviceConnection(selected.device_id, allConnectedIds);
-                console.log('[PRAMAAN-ISCONNECTED-DEBUG] checkDeviceConnection result:', check);
-                if (check.conflict) {
-                  console.log('[PRAMAAN-ISCONNECTED-DEBUG] Conflict detected, opening conflict dialog');
-                  setConflict(check);
-                  return;
-                }
-                await openAudit(selected.device_id);
-              } catch (err) {
-                console.error(err);
-                setStandardNotice(true);
-              } finally {
-                setIsFetchingDevice(false);
-                setShowAlreadyConnected(false);
-              }
-            }}
-          />
-          <div className="mt-5 flex items-center gap-2 text-[11px] text-[hsl(var(--muted-foreground))]">
-            {showAlreadyConnected ? (
-              <><Check size={14} className="text-green-500" /> <span className="text-green-500 font-bold">Already Connected / Already Compatible</span></>
-            ) : standardNotice && selected ? (
-              <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {getDeviceOptionLabel(selected)} failed to load</>
-            ) : selected ? (
-              <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {getDeviceOptionLabel(selected)} selected</>
-            ) : (
-              'Select one option to continue'
-            )}
-          </div>
-        </div>
-        <div className="rounded-[20px] border border-dashed border-[hsl(var(--primary)/.24)] bg-[hsl(var(--accent)/.08)] p-5 sm:p-7 lg:col-start-2">
-          <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-            <div className="flex items-start gap-3">
-              <span className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-[hsl(var(--accent))] text-[hsl(var(--primary))]"><ExternalLink size={17} /></span>
-              <div>
-                <div className="font-display text-[16px] font-bold text-[hsl(var(--primary))]">Audit an External Device</div>
-                <p className="mt-1.5 max-w-[480px] text-[12px] leading-5 text-[hsl(var(--muted-foreground))]">Have your own network device? Connect a live network device you own.</p>
-              </div>
-            </div>
-            <button type="button" onClick={() => { setModalMode('external'); setModalOpen(true); }} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-[hsl(var(--primary)/.2)] bg-[hsl(var(--card)/.55)] px-4 py-2.5 text-[11px] font-bold text-[hsl(var(--primary))] transition-all hover:-translate-y-0.5 hover:bg-[hsl(var(--card))]" data-testid="button-configure-external">
-              Add External Device
-            </button>
-          </div>
-          <div className="mt-4 flex items-start gap-2 rounded-[10px] bg-[hsl(var(--accent)/.18)] px-3.5 py-3 text-[12px] font-semibold leading-5 text-[hsl(var(--primary))]" data-testid="status-external-supported"><Sparkles size={15} className="mt-0.5 shrink-0" /> Pramaan uses Netmiko to connect to the external device, pull its live running configuration, and evaluate it against the same security policy.</div>
+          <h2 className="font-display text-[clamp(2.2rem,3.8vw,3.8rem)] font-bold leading-[.98] tracking-[-.06em] text-[hsl(var(--primary))]">
+            Make your first <span className="text-[hsl(var(--muted-foreground)/.48)]">control visible.</span>
+          </h2>
+          <p className="mt-4 text-[14px] leading-6 text-[hsl(var(--muted-foreground))]">
+            Choose a standard device — a pre-configured reference device that defines your security baseline. Pramaan keeps the first move small, specific, and fully traceable.
+          </p>
         </div>
 
         {/* Connected Devices Section */}
-        <div className="rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] p-5 shadow-[var(--shadow-sm)] sm:p-7 lg:col-start-2" data-testid="section-connected-devices">
+        <div className="mb-8 rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] p-5 shadow-[var(--shadow-sm)] sm:p-7" data-testid="section-connected-devices">
           <div className="mb-4 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <span className="relative flex size-2.5">
@@ -260,7 +194,7 @@ export function GetStarted() {
               No connected devices yet. Successfully audit a standard or external device to establish a baseline connection.
             </div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {devices
                 .filter((d) => d.is_connected)
                 .map((device) => {
@@ -314,7 +248,200 @@ export function GetStarted() {
             </div>
           )}
         </div>
+
+        {/* Two-Column Section: Left Standard Devices | Right Audit an External Device */}
+        <div className="mb-10 grid gap-6 lg:grid-cols-2">
+          {/* Left: Standard Devices */}
+          <div id="standard-devices" className="flex flex-col justify-between rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] p-5 shadow-[var(--shadow-sm)] sm:p-7">
+            <div>
+              <div className="mb-6">
+                <div className="font-display text-[16px] font-bold text-[hsl(var(--primary))]">Select a standard device</div>
+                <div className="mt-1 text-[12px] text-[hsl(var(--muted-foreground))]">Choose the pre-configured device you want to connect.</div>
+              </div>
+              <DeviceSelector
+                devices={devices}
+                isLoading={isLoading || isFetchingDevice}
+                showAlreadyConnected={showAlreadyConnected}
+                selected={selected}
+                onSelect={(device) => { 
+                  console.log('[PRAMAAN-ISCONNECTED-DEBUG] onSelect triggered with device:', device);
+                  setSelected(device); 
+                  setStandardNotice(false); 
+                  setShowAlreadyConnected(false);
+                }}
+                onChoose={async () => {
+                  if (!selected) return;
+                  console.log('[PRAMAAN-ISCONNECTED-DEBUG] onChoose triggered:', {
+                    device_id: selected.device_id,
+                    is_connected: selected.is_connected,
+                    showAlreadyConnected: showAlreadyConnected,
+                    exactDeviceObject: selected,
+                  });
+
+                  if (selected.is_connected && !showAlreadyConnected) {
+                    console.log('[PRAMAAN-ISCONNECTED-DEBUG] Branch EXECUTED: PAUSE (is_connected=true, showAlreadyConnected=false)');
+                    setShowAlreadyConnected(true);
+                    return;
+                  }
+
+                  if (selected.is_connected && showAlreadyConnected) {
+                    console.log('[PRAMAAN-ISCONNECTED-DEBUG] Branch EXECUTED: RUN CHECKS ANYWAY (is_connected=true, showAlreadyConnected=true)');
+                  } else {
+                    console.log('[PRAMAAN-ISCONNECTED-DEBUG] Branch EXECUTED: NORMAL FLOW (is_connected=false)');
+                  }
+
+                  setIsFetchingDevice(true);
+                  try {
+                    const dbConnectedIds = devices.filter((d) => d.is_connected).map((d) => d.device_id);
+                    const allConnectedIds = Array.from(new Set([...getConnectedDeviceIds(), ...dbConnectedIds]));
+
+                    // Connecting to this device may clash with one already connected.
+                    const check = await checkDeviceConnection(selected.device_id, allConnectedIds);
+                    console.log('[PRAMAAN-ISCONNECTED-DEBUG] checkDeviceConnection result:', check);
+                    if (check.conflict) {
+                      console.log('[PRAMAAN-ISCONNECTED-DEBUG] Conflict detected, opening conflict dialog');
+                      setConflict(check);
+                      return;
+                    }
+                    await openAudit(selected.device_id);
+                  } catch (err) {
+                    console.error(err);
+                    setStandardNotice(true);
+                  } finally {
+                    setIsFetchingDevice(false);
+                    setShowAlreadyConnected(false);
+                  }
+                }}
+              />
+              <div className="mt-5 flex items-center gap-2 text-[11px] text-[hsl(var(--muted-foreground))]">
+                {showAlreadyConnected ? (
+                  <><Check size={14} className="text-green-500" /> <span className="text-green-500 font-bold">Already Connected / Already Compatible</span></>
+                ) : standardNotice && selected ? (
+                  <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {getDeviceOptionLabel(selected)} failed to load</>
+                ) : selected ? (
+                  <><Check size={14} className="text-[hsl(var(--accent-foreground))]" /> {getDeviceOptionLabel(selected)} selected</>
+                ) : (
+                  'Select one option to continue'
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Audit an External Device */}
+          <div className="flex flex-col justify-between rounded-[20px] border border-dashed border-[hsl(var(--primary)/.24)] bg-[hsl(var(--accent)/.08)] p-5 sm:p-7">
+            <div>
+              <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+                <div className="flex items-start gap-3">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-[hsl(var(--accent))] text-[hsl(var(--primary))]"><ExternalLink size={17} /></span>
+                  <div>
+                    <div className="font-display text-[16px] font-bold text-[hsl(var(--primary))]">Audit an External Device</div>
+                    <p className="mt-1.5 max-w-[480px] text-[12px] leading-5 text-[hsl(var(--muted-foreground))]">Have your own network device? Connect a live network device you own.</p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => { setModalMode('external'); setModalOpen(true); }} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-[hsl(var(--primary)/.2)] bg-[hsl(var(--card)/.55)] px-4 py-2.5 text-[11px] font-bold text-[hsl(var(--primary))] transition-all hover:-translate-y-0.5 hover:bg-[hsl(var(--card))]" data-testid="button-configure-external">
+                  Add External Device
+                </button>
+              </div>
+            </div>
+            <div className="mt-6 flex items-start gap-2 rounded-[10px] bg-[hsl(var(--accent)/.18)] px-3.5 py-3 text-[12px] font-semibold leading-5 text-[hsl(var(--primary))]" data-testid="status-external-supported">
+              <Sparkles size={15} className="mt-0.5 shrink-0" />
+              Pramaan uses Netmiko to connect to the external device, pull its live running configuration, and evaluate it against the same security policy.
+            </div>
+          </div>
+        </div>
+
+        {/* Horizontal Pramaan User Flow Map */}
+        <div id="pramaan-flow-map" className="rounded-[20px] border border-[hsl(var(--card-border))] bg-[hsl(var(--card))] p-6 shadow-[var(--shadow-sm)] sm:p-8" data-testid="section-pramaan-user-flow">
+          <div className="mb-6 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="eyebrow mb-1.5 flex items-center gap-2 text-[10px]">
+                <span className="size-1.5 rounded-full bg-[hsl(var(--accent-foreground))]" /> Automated Pipeline
+              </div>
+              <h3 className="font-display text-[18px] font-bold text-[hsl(var(--primary))]">
+                Pramaan Audit Lifecycle Flow Map
+              </h3>
+            </div>
+            <span className="font-mono text-[11px] font-semibold text-[hsl(var(--muted-foreground))]">
+              Step-by-Step User Flow
+            </span>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            {[
+              {
+                step: '01',
+                title: 'Choose Device',
+                desc: 'Select standard baseline or external target device',
+                icon: Cpu,
+              },
+              {
+                step: '02',
+                title: 'Connect',
+                desc: 'Establish SSH & Netmiko network channel',
+                icon: Network,
+              },
+              {
+                step: '03',
+                title: 'Collect Configuration',
+                desc: 'Extract live running CLI & OS evidence',
+                icon: Database,
+              },
+              {
+                step: '04',
+                title: 'Analyze & Compare',
+                desc: 'Normalize & match against security dictionary',
+                icon: GitCompare,
+              },
+              {
+                step: '05',
+                title: 'Review Results',
+                desc: 'Evaluate Pass, Contradiction & Unverified items',
+                icon: ShieldCheck,
+              },
+              {
+                step: '06',
+                title: 'Remediate / Report',
+                desc: 'Process decisions & generate compliance report',
+                icon: FileCheck,
+              },
+            ].map((item, idx, array) => {
+              const IconComponent = item.icon;
+              return (
+                <div
+                  key={item.step}
+                  className="relative flex flex-col justify-between rounded-[14px] border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-4 transition-all hover:border-[hsl(var(--primary)/.35)] hover:shadow-sm"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-bold text-[hsl(var(--accent-foreground))]">
+                        STEP {item.step}
+                      </span>
+                      <span className="grid size-7 place-items-center rounded-lg bg-[hsl(var(--accent)/.15)] text-[hsl(var(--primary))]">
+                        <IconComponent size={14} />
+                      </span>
+                    </div>
+                    <div className="mt-3 font-display text-[13px] font-bold text-[hsl(var(--primary))]">
+                      {item.title}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-4 text-[hsl(var(--muted-foreground))]">
+                      {item.desc}
+                    </p>
+                  </div>
+                  {idx < array.length - 1 && (
+                    <div className="hidden lg:absolute lg:-right-3 lg:top-1/2 lg:z-10 lg:-translate-y-1/2 lg:block">
+                      <span className="grid size-6 place-items-center rounded-full bg-[hsl(var(--background))] border border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))] shadow-xs">
+                        <ChevronRight size={12} />
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
+
+      {/* Dialogs and Toasts */}
       {successId && <div className="fixed bottom-5 right-5 z-30 flex max-w-[340px] items-start gap-3 rounded-[13px] border border-[hsl(var(--accent)/.45)] bg-[hsl(var(--primary))] px-4 py-3.5 text-[hsl(var(--primary-foreground))] shadow-[0_18px_45px_hsl(184_44%_14%/.25)]" role="status" data-testid="status-device-success"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-[hsl(var(--accent))] text-[hsl(var(--primary))]"><Check size={14} strokeWidth={3} /></span><div><div className="text-[12px] font-bold">Device added successfully</div><div className="mt-1 font-mono text-[10px] text-[hsl(var(--primary-foreground)/.6)]">{successId} is ready for review.</div></div></div>}
       <ConnectionConflictDialog
         check={conflict}
@@ -328,4 +455,3 @@ export function GetStarted() {
     </section>
   );
 }
-
