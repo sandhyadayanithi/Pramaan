@@ -261,10 +261,19 @@ def check_device_connection(
     if device_id != CONFLICT_DEMO_DEVICE_ID:
         return ConnectionCheckOut(conflict=False, device_id=device_id)
 
-    if CONFLICT_DEMO_CONNECTED_DEVICE_ID not in payload.connected_device_ids:
+    if get_external_device(device_id):
         return ConnectionCheckOut(conflict=False, device_id=device_id)
 
-    if get_external_device(device_id):
+    cisco_rtr_connected = CONFLICT_DEMO_CONNECTED_DEVICE_ID in payload.connected_device_ids
+    if not cisco_rtr_connected:
+        try:
+            rtr_device = db.query(Device).filter(Device.device_id == CONFLICT_DEMO_CONNECTED_DEVICE_ID).first()
+            if rtr_device and rtr_device.is_connected:
+                cisco_rtr_connected = True
+        except Exception as err:
+            logger.warning(f"Could not verify router connection state: {err}")
+
+    if not cisco_rtr_connected:
         return ConnectionCheckOut(conflict=False, device_id=device_id)
 
     connected_label = _conflict_demo_label(db, CONFLICT_DEMO_CONNECTED_DEVICE_ID)

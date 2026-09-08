@@ -68,7 +68,10 @@ export function GetStarted() {
     setFetchingDeviceId(device.device_id);
     setIsFetchingDevice(true);
     try {
-      const check = await checkDeviceConnection(device.device_id, getConnectedDeviceIds());
+      const dbConnectedIds = devices.filter((d) => d.is_connected).map((d) => d.device_id);
+      const allConnectedIds = Array.from(new Set([...getConnectedDeviceIds(), ...dbConnectedIds]));
+
+      const check = await checkDeviceConnection(device.device_id, allConnectedIds);
       console.log('[PRAMAAN-ISCONNECTED-DEBUG] checkDeviceConnection result:', check);
       if (check.conflict) {
         setConflict(check);
@@ -177,8 +180,11 @@ export function GetStarted() {
 
               setIsFetchingDevice(true);
               try {
+                const dbConnectedIds = devices.filter((d) => d.is_connected).map((d) => d.device_id);
+                const allConnectedIds = Array.from(new Set([...getConnectedDeviceIds(), ...dbConnectedIds]));
+
                 // Connecting to this device may clash with one already connected.
-                const check = await checkDeviceConnection(selected.device_id, getConnectedDeviceIds());
+                const check = await checkDeviceConnection(selected.device_id, allConnectedIds);
                 console.log('[PRAMAAN-ISCONNECTED-DEBUG] checkDeviceConnection result:', check);
                 if (check.conflict) {
                   console.log('[PRAMAAN-ISCONNECTED-DEBUG] Conflict detected, opening conflict dialog');
